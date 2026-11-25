@@ -61,7 +61,9 @@ where
         out.write_all(format!("pub mod {} {{\n", mod_name(node_class)).as_bytes())?;
 
         if ns0 {
-            out.write_all(b"use crate::ua;\n\n")?;
+            out.write_all(b"    use crate::ua;\n\n")?;
+        } else {
+            out.write_all(b"    use ua_core::ua\n\n")?;
         }
 
         for node_id in cls_node_ids {
