@@ -13,7 +13,7 @@ async fn main() -> std::process::ExitCode {
 
 async fn run() -> Result<(), ua::StatusCode> {
     let config = ua_client::Config {
-        endpoint: "opc.tcp://localhost:4840".to_string(),
+        endpoint_url: "opc.tcp://localhost:4840".to_string(),
         ..Default::default()
     };
     let client = ua_client::Client::connect(config).await?;

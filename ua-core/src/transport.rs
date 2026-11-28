@@ -63,6 +63,10 @@ impl<S: SendData> SendChunk<S> {
         }
         Ok(())
     }
+
+    pub fn into_inner(self) -> S {
+        self.inner
+    }
 }
 
 #[derive(Debug)]
@@ -131,6 +135,10 @@ impl<S: RecvData> RecvChunk<S> {
             }
         }
         Ok(())
+    }
+
+    pub fn into_inner(self) -> S {
+        self.inner
     }
 }
 

@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use ua_core::ua;
+
 /// Timeout configuration for the OPC UA client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timeout {
@@ -84,9 +86,29 @@ impl Default for Buffer {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Discovery {
+    /// Perform endpoint discovery, unless final endpoint information is already cached.
+    /// The [`Config::endpoint_url`] field will be used as URL for the discovery server and will be
+    /// used as key for caching the discovery result.
+    #[default]
+    Cached,
+    /// Always perform endpoint discovery, regardless of cached information.
+    /// The [`Config::endpoint_url`] field will be used as URL for the discovery server.
+    Always,
+    /// Do not perform endpoint discovery.
+    /// The [`Config::endpoint_url`] field will be used as URL for final server endpoint.
+    /// The client must provide all the necessary information manually.
+    None {
+        /// The server certificate to use for the connection.
+        /// Can be empty for connections without security.
+        server_certificate: Vec<u8>,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Session {
-    /// The name of the session
+    /// The name of the session.
     pub name: Option<String>,
 
     /// The URI of the client application.
@@ -111,12 +133,27 @@ impl Default for Session {
 pub struct Config {
     /// The endpoint URL of the OPC UA server to connect to.
     /// The URL scheme will determine the stack profile to use for the connection
-    pub endpoint: String,
+    pub endpoint_url: String,
+
+    /// The security mode to use for the connection.
+    /// The default is `MessageSecurityMode::None`.
+    pub security: ua::MessageSecurityMode,
+
+    /// The discovery mode to use for the connection.
+    /// The default is `Discovery::Cached`.
+    pub discovery: Discovery,
+
+    /// The URI of the server application.
+    /// This is used to filter the endpoints returned by the discovery server.
+    /// (None by default)
+    /// When discovery is set to `Discovery::None`, this field must be set.
+    pub server_app_uri: Option<String>,
 
     /// The timeout configuration for the client.
     pub timeout: Timeout,
 
     /// The buffer configuration for the client.
+    /// Only meaningful for TCP and WSS connections.
     pub buffer: Buffer,
 
     /// The session configuration for the client.
@@ -135,7 +172,10 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            endpoint: String::new(),
+            endpoint_url: String::new(),
+            security: ua::MessageSecurityMode::None,
+            discovery: Discovery::default(),
+            server_app_uri: None,
             timeout: Timeout::default(),
             buffer: Buffer::default(),
             session: Some(Session::default()),

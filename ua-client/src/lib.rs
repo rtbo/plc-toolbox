@@ -1,3 +1,4 @@
+mod discovery;
 mod secure_channel;
 mod smallmap;
 mod uasc_binary;

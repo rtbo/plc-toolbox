@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use tokio::sync::{Mutex, RwLock, mpsc, oneshot, watch};
+use tokio::task::JoinHandle;
 use ua_core::encoding::binary::{self, Decode, Encode};
 use ua_core::encoding::{self, BinaryEncodingId, Ns0BinaryEncodingId};
 use ua_core::transport::{self, RecvChunk, SendChunk};
@@ -54,9 +55,15 @@ impl config::Buffer {
 }
 
 #[derive(Debug)]
-pub struct Client<P, S> {
-    // mutex containing the current request id and secure channel send half
-    sc_send: Mutex<(u32, Option<secure_channel::SendHalf<P, S>>)>,
+struct Conn<P, S, R> {
+    req_id: u32,
+    sc_send: secure_channel::SendHalf<P, S>,
+    sc_recv_join: JoinHandle<secure_channel::RecvHalf<P, R>>
+}
+
+#[derive(Debug)]
+pub struct Client<P, S, R> {
+    conn: Mutex<Option<Conn<P, S, R>>>,
     config: Arc<Config>,
     decoding_ctx: RwLock<binary::DecodingCtx>,
     ns_array: RwLock<Vec<String>>,
@@ -78,19 +85,18 @@ enum RecvCommand {
     Close(oneshot::Sender<()>),
 }
 
-impl<P, S> Client<P, S>
+impl<P, S, R> Client<P, S, R>
 where
     P: SecurityPolicy + Clone + Send + 'static,
     S: transport::SendData + Send,
+    R: transport::RecvData + Send + 'static,
 {
-    pub async fn connect<R>(
+    pub async fn connect(
         config: Config,
         security_policy: P,
         send: S,
         recv: R,
     ) -> Result<Self, ua::StatusCode>
-    where
-        R: transport::RecvData + Send + 'static,
     {
         let decoding_ctx = binary::DecodingCtx::default();
         let mut send = SendChunk::new(send, 8192);
@@ -98,7 +104,7 @@ where
 
         let buffer_config = config
             .buffer
-            .hello_ack(config.endpoint.clone(), &mut send, &mut recv, &decoding_ctx)
+            .hello_ack(config.endpoint_url.clone(), &mut send, &mut recv, &decoding_ctx)
             .await?;
 
         send.adjust_max_chunk_size(buffer_config.send_size);
@@ -129,20 +135,24 @@ where
         )
         .await?;
 
-        let sc_send = Mutex::new((2, Some(sc_send)));
-
         let (tx, rx) = mpsc::unbounded_channel();
         let (error_tx, recv_error) = watch::channel(None);
 
-        tokio::spawn(run_secure_channel_recv(
+        let sc_recv_join = tokio::spawn(run_secure_channel_recv(
             sc_recv,
             recv_pool.clone(),
             rx,
             error_tx,
         ));
 
-        Ok(Self {
+        let conn = Conn {
+            req_id: 2,
             sc_send,
+            sc_recv_join,
+        };
+
+        Ok(Self {
+            conn: Mutex::new(Some(conn)),
             config,
             decoding_ctx: RwLock::new(decoding_ctx),
             ns_array: RwLock::new(Vec::new()),
@@ -153,20 +163,21 @@ where
     }
 
     /// Send the CloseSecureChannel request to the server,
-    /// and drop the two halves of the secure channel.
-    pub async fn close(&self) -> Result<(), ua::StatusCode> {
-        let mut sc_send = self.sc_send.lock().await;
-
+    /// and return the two halves of the TCP socket.
+    pub async fn close(&self) -> Result<(S, R), ua::StatusCode> {
         if let Some(err) = *self.recv_error.borrow() {
             return Err(err);
         }
 
-        let request_id = sc_send.0;
-        let mut send = sc_send
-            .1
+        let mut conn = self.conn.lock().await;
+
+        let mut conn = conn
             .take()
             .ok_or(ua::StatusCode::BadConnectionClosed)?;
-        send.send_close(
+
+        let request_id = conn.req_id;
+
+        conn.sc_send.send_close(
             request_id,
             ua::CloseSecureChannelRequest {
                 request_header: ua::RequestHeader {
@@ -181,7 +192,14 @@ where
         let _ = self.tx.send(RecvCommand::Close(close_tx));
         let _ = close_rx.await;
 
-        Ok(())
+        let sc_recv = conn.sc_recv_join.await.map_err(|err| {
+            eprintln!("Failed to join secure channel receive task: {}", err);
+            ua::StatusCode::BadInternalError
+        })?;
+
+        let send = conn.sc_send.into_socket();
+        let recv = sc_recv.into_socket();
+        Ok((send, recv))
     }
 
     pub fn config(&self) -> Arc<Config> {
@@ -196,36 +214,38 @@ where
         *self.ns_array.write().await = ns_array;
     }
 
-    pub async fn send_request<R>(&self, request: R) -> Result<R::Response, ua::StatusCode>
+    pub async fn send_request<Q>(&self, request: Q) -> Result<Q::Response, ua::StatusCode>
     where
-        R: encoding::Request + binary::Encode + encoding::BinaryEncodingId + encoding::DataTypeId,
-        R::Response: binary::Decode + encoding::BinaryEncodingId,
+        Q: encoding::Request + binary::Encode + encoding::BinaryEncodingId + encoding::DataTypeId,
+        Q::Response: binary::Decode + encoding::BinaryEncodingId,
     {
         let ns_index = self
-            .ns_index::<R>()
+            .ns_index::<Q>()
             .await
             .expect("Namespace index not found for the request type");
-        let encoding = R::binary_encoding_node_id(ns_index);
+        let encoding = Q::binary_encoding_node_id(ns_index);
         let body_len = encoding.encoded_len() + request.encoded_len();
 
         let req_id = {
-            let mut sc_send = self.sc_send.lock().await;
+            let mut conn = self.conn.lock().await;
 
             if let Some(err) = *self.recv_error.borrow() {
                 return Err(err);
             }
 
-            let req_id = sc_send.0;
-            sc_send.0 += 1;
-            sc_send
-                .1
+            let conn = conn
                 .as_mut()
-                .ok_or(ua::StatusCode::BadConnectionClosed)?
+                .ok_or(ua::StatusCode::BadConnectionClosed)?;
+
+            let req_id = conn.req_id;
+
+            conn.sc_send
                 .send_msg(req_id, body_len, |buf| {
                     encoding.encode(buf);
                     request.encode(buf);
                 })
                 .await?;
+            conn.req_id += 1;
             req_id
         };
 
@@ -262,8 +282,8 @@ where
                     let resp = ua::ServiceFault::decode(&mut buf, &decoding_ctx)?;
                     Err(resp.response_header.service_result)
                 }
-                _ if encoding == R::Response::binary_encoding_node_id(ns_index) => {
-                    Ok(R::Response::decode(&mut buf, &decoding_ctx)?)
+                _ if encoding == Q::Response::binary_encoding_node_id(ns_index) => {
+                    Ok(Q::Response::decode(&mut buf, &decoding_ctx)?)
                 }
                 _ => Err(ua::StatusCode::BadNodeIdInvalid),
             };
@@ -283,16 +303,16 @@ where
         }
     }
 
-    async fn ns_index<R: encoding::DataTypeId>(&self) -> Option<u16> {
-        if R::NS_INDEX.is_some() {
-            return R::NS_INDEX;
+    async fn ns_index<M: encoding::DataTypeId>(&self) -> Option<u16> {
+        if M::NS_INDEX.is_some() {
+            return M::NS_INDEX;
         }
         self.ns_array
             .read()
             .await
             .iter()
             .skip(1) // NS0 has always NS_INDEX set
-            .position(|s| s == R::NS_URI)
+            .position(|s| s == M::NS_URI)
             .map(|i| (i + 1) as u16)
     }
 }
@@ -302,9 +322,9 @@ async fn run_secure_channel_recv<P, R>(
     recv_pool: Arc<BufferPool>,
     mut rx: mpsc::UnboundedReceiver<RecvCommand>,
     error_tx: watch::Sender<Option<ua::StatusCode>>,
-) where
+) -> secure_channel::RecvHalf<P, R> where
     P: SecurityPolicy,
-    R: transport::RecvData + Send,
+    R: transport::RecvData + Send + 'static,
 {
     let mut response_cache: SmallMap<u32, Result<RecvResponse, ua::StatusCode>> =
         SmallMap::with_capacity(8);
@@ -312,7 +332,7 @@ async fn run_secure_channel_recv<P, R>(
     let mut pending_requests: SmallMap<u32, oneshot::Sender<Result<RecvResponse, ua::StatusCode>>> =
         SmallMap::with_capacity(8);
 
-    loop {
+    'outer: loop {
         // Keep partial reads alive while processing response registrations.
         let recv = async {
             let mut buf = recv_pool.acquire().await;
@@ -334,10 +354,10 @@ async fn run_secure_channel_recv<P, R>(
                         }
                         Some(RecvCommand::Close(tx)) => {
                             let _ = tx.send(());
-                            return;
+                            break 'outer;
                         }
                         None => {
-                            return;
+                            break 'outer;
                         }
                     }
                 }
@@ -405,10 +425,11 @@ async fn run_secure_channel_recv<P, R>(
                     let _ = tx.send(result);
                 }
                 recv_pool.release(buf).await;
-                return;
+                break 'outer;
             }
         }
     }
+    recv_half
 }
 
 #[cfg(test)]
@@ -848,31 +869,34 @@ mod tests {
 
     #[tokio::test]
     async fn subsequent_request_returns_receive_failure_without_sending() {
-        let (tx, _rx) = mpsc::unbounded_channel();
-        let (error_tx, recv_error) = watch::channel(Some(ua::StatusCode::BadConnectionClosed));
-        let pool = Arc::new(BufferPool::new(2, 128));
-        let config = Arc::new(crate::Config::default());
-        let send = secure_channel::SendHalf::new(
-            SendChunk::new(NeverSend, 128),
-            config.clone(),
-            pool.clone(),
-            SecurityPolicyNone,
-        );
-        let decoding_ctx = RwLock::new(binary::DecodingCtx::default());
-        let ns_array = RwLock::new(Vec::new());
+        todo!()
 
-        let client = Client {
-            sc_send: Mutex::new((2, Some(send))),
-            config,
-            decoding_ctx,
-            ns_array,
-            tx,
-            recv_error,
-            recv_pool: pool,
-        };
+        // let (tx, _rx) = mpsc::unbounded_channel();
+        // let (error_tx, recv_error) = watch::channel(Some(ua::StatusCode::BadConnectionClosed));
+        // let pool = Arc::new(BufferPool::new(2, 128));
+        // let config = Arc::new(crate::Config::default());
+        // let send = secure_channel::SendHalf::new(
+        //     SendChunk::new(NeverSend, 128),
+        //     config.clone(),
+        //     pool.clone(),
+        //     SecurityPolicyNone,
+        // );
+        // let decoding_ctx = RwLock::new(binary::DecodingCtx::default());
 
-        let result = client.send_request(ua::FindServersRequest::default()).await;
-        assert!(matches!(result, Err(ua::StatusCode::BadConnectionClosed)));
-        drop(error_tx);
+
+        // let ns_array = RwLock::new(Vec::new());
+        // let client = Client {
+        //     sc_send: Mutex::new((2, Some(send))),
+        //     config,
+        //     decoding_ctx,
+        //     ns_array,
+        //     tx,
+        //     recv_error,
+        //     recv_pool: pool,
+        // };
+
+        // let result = client.send_request(ua::FindServersRequest::default()).await;
+        // assert!(matches!(result, Err(ua::StatusCode::BadConnectionClosed)));
+        // drop(error_tx);
     }
 }

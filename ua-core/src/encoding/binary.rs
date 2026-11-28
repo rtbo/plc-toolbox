@@ -1,4 +1,4 @@
-pub use bytes::{Buf, BufMut, BytesMut};
+pub use bytes::{Buf, BufMut, BytesMut, Bytes};
 
 pub type EncodeBuf<'a> = BytesMut;
 pub type DecodeBuf<'a> = BytesMut;

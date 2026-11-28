@@ -11,3 +11,5 @@ ua-core.workspace = true
 bytes.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+dirs = "7.0.0"
+md5 = "0.8.1"

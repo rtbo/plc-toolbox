@@ -251,6 +251,10 @@ where
 
         Ok(())
     }
+
+    pub fn into_socket(self) -> S {
+        self.send.into_inner()
+    }
 }
 
 #[derive(Debug)]
@@ -362,6 +366,10 @@ where
             request_id: seq_header.request_id,
             is_final: header.is_final,
         })
+    }
+
+    pub fn into_socket(self) -> R {
+        self.recv.into_inner()
     }
 }
 
