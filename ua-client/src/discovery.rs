@@ -35,6 +35,7 @@ impl Client {
 
     fn discovery_cache_file(endpoint_url: &str) -> Option<std::path::PathBuf> {
         let mut path = dirs::cache_dir()?;
+        path.push("ua-client");
         path.push("discovery");
         let hash = md5::compute(endpoint_url);
         path.push(format!("{:x}.bin", hash));
