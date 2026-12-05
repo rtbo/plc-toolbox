@@ -14,7 +14,8 @@ LDFLAGS = -L$(OPEN62541_PREFIX)/lib64 -lopen62541 -lcrypto -lssl -lwebsockets -l
 all: certs/server-cert.pem certs/server-cert.der certs/server-key.pem certs/server-key.der \
 	certs/client-cert.pem certs/client-cert.der certs/client-key.pem certs/client-key.der \
 	bin/server bin/client \
-	bin/server_websocket bin/client_websocket
+	bin/server_websocket bin/client_websocket \
+	bin/read_key bin/read_cert
 
 	
 certs/server-key.pem: 
@@ -55,11 +56,17 @@ bin/server_websocket: src/server_websocket.c
 bin/client_websocket: src/client_websocket.c
 	$(CC) src/client_websocket.c -o bin/client_websocket $(CFLAGS) $(LDFLAGS)
 
+bin/read_key: src/read_key_openssl.c
+	$(CC) src/read_key_openssl.c -o bin/read_key $(CFLAGS) $(LDFLAGS)
+
+bin/read_cert: src/read_cert_openssl.c
+	$(CC) src/read_cert_openssl.c -o bin/read_cert $(CFLAGS) $(LDFLAGS)
+
 # Nettoyage des exécutables
 clean:
 	rm -f certs/server-cert.pem certs/server-cert.der certs/server-key.pem certs/server-key.der \
 	    certs/client-cert.pem certs/client-cert.der certs/client-key.pem certs/client-key.der \
-		bin/server bin/client bin/server_websocket bin/client_websocket
+		bin/server bin/client bin/server_websocket bin/client_websocket bin/read_key bin/read_cert
 					
 
 # Nettoyage complet (incluant les certificats si besoin)
