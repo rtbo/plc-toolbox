@@ -58,7 +58,7 @@ impl config::Buffer {
 struct Conn<P, S, R> {
     req_id: u32,
     sc_send: secure_channel::SendHalf<P, S>,
-    sc_recv_join: JoinHandle<secure_channel::RecvHalf<P, R>>
+    sc_recv_join: JoinHandle<secure_channel::RecvHalf<P, R>>,
 }
 
 #[derive(Debug)]
@@ -96,15 +96,19 @@ where
         security_policy: P,
         send: S,
         recv: R,
-    ) -> Result<Self, ua::StatusCode>
-    {
+    ) -> Result<Self, ua::StatusCode> {
         let decoding_ctx = binary::DecodingCtx::default();
         let mut send = SendChunk::new(send, 8192);
         let mut recv = RecvChunk::new(recv, 8192);
 
         let buffer_config = config
             .buffer
-            .hello_ack(config.endpoint_url.clone(), &mut send, &mut recv, &decoding_ctx)
+            .hello_ack(
+                config.endpoint_url.clone(),
+                &mut send,
+                &mut recv,
+                &decoding_ctx,
+            )
             .await?;
 
         send.adjust_max_chunk_size(buffer_config.send_size);
@@ -171,22 +175,21 @@ where
 
         let mut conn = self.conn.lock().await;
 
-        let mut conn = conn
-            .take()
-            .ok_or(ua::StatusCode::BadConnectionClosed)?;
+        let mut conn = conn.take().ok_or(ua::StatusCode::BadConnectionClosed)?;
 
         let request_id = conn.req_id;
 
-        conn.sc_send.send_close(
-            request_id,
-            ua::CloseSecureChannelRequest {
-                request_header: ua::RequestHeader {
-                    timestamp: ua::DateTime::now(),
-                    ..Default::default()
+        conn.sc_send
+            .send_close(
+                request_id,
+                ua::CloseSecureChannelRequest {
+                    request_header: ua::RequestHeader {
+                        timestamp: ua::DateTime::now(),
+                        ..Default::default()
+                    },
                 },
-            },
-        )
-        .await?;
+            )
+            .await?;
 
         let (close_tx, close_rx) = oneshot::channel();
         let _ = self.tx.send(RecvCommand::Close(close_tx));
@@ -233,9 +236,7 @@ where
                 return Err(err);
             }
 
-            let conn = conn
-                .as_mut()
-                .ok_or(ua::StatusCode::BadConnectionClosed)?;
+            let conn = conn.as_mut().ok_or(ua::StatusCode::BadConnectionClosed)?;
 
             let req_id = conn.req_id;
 
@@ -322,7 +323,8 @@ async fn run_secure_channel_recv<P, R>(
     recv_pool: Arc<BufferPool>,
     mut rx: mpsc::UnboundedReceiver<RecvCommand>,
     error_tx: watch::Sender<Option<ua::StatusCode>>,
-) -> secure_channel::RecvHalf<P, R> where
+) -> secure_channel::RecvHalf<P, R>
+where
     P: SecurityPolicy,
     R: transport::RecvData + Send + 'static,
 {
@@ -882,7 +884,6 @@ mod tests {
         //     SecurityPolicyNone,
         // );
         // let decoding_ctx = RwLock::new(binary::DecodingCtx::default());
-
 
         // let ns_array = RwLock::new(Vec::new());
         // let client = Client {

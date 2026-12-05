@@ -103,7 +103,7 @@ pub enum Discovery {
         /// The server certificate to use for the connection.
         /// Can be empty for connections without security.
         server_certificate: Vec<u8>,
-    }
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

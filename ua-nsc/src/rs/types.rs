@@ -146,7 +146,9 @@ where
                         cg.write_line("    &self.request_header")?;
                         cg.write_line("}")?;
                         cg.write_line("")?;
-                        cg.write_line("fn with_header(mut self, header: ua::RequestHeader) -> Self {")?;
+                        cg.write_line(
+                            "fn with_header(mut self, header: ua::RequestHeader) -> Self {",
+                        )?;
                         cg.write_line("    self.request_header = header;")?;
                         cg.write_line("    self")?;
                         cg.write_line("}")?;
@@ -154,7 +156,7 @@ where
                     },
                 )?;
                 self.cg.write_line("")?;
-                
+
                 self.cg.define_block(
                     &format!(
                         "impl {}::encoding::Response for {} ",
@@ -165,7 +167,9 @@ where
                         cg.write_line("    &self.response_header")?;
                         cg.write_line("}")?;
                         cg.write_line("")?;
-                        cg.write_line("fn with_header(mut self, header: ua::ResponseHeader) -> Self {")?;
+                        cg.write_line(
+                            "fn with_header(mut self, header: ua::ResponseHeader) -> Self {",
+                        )?;
                         cg.write_line("    self.response_header = header;")?;
                         cg.write_line("    self")?;
                         cg.write_line("}")?;

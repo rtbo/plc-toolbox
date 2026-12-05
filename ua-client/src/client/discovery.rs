@@ -1,5 +1,5 @@
-use ua_core::ua;
 use ua_core::encoding::binary::{self, Encode};
+use ua_core::ua;
 
 use crate::{Client, Config};
 
@@ -42,7 +42,9 @@ impl Client {
         Some(path)
     }
 
-    pub(crate) async fn discovery_cache_read(endpoint_url: &str) -> Option<Vec<ua::EndpointDescription>> {
+    pub(crate) async fn discovery_cache_read(
+        endpoint_url: &str,
+    ) -> Option<Vec<ua::EndpointDescription>> {
         let path = Self::discovery_cache_file(endpoint_url)?;
         if !path.exists() {
             return None;
@@ -54,7 +56,10 @@ impl Client {
         ua_core::encoding::binary::Decode::decode(&mut buf, &decode_ctx).ok()
     }
 
-    pub(crate) async fn discovery_cache_write(endpoint_url: &str, endpoints: &[ua::EndpointDescription]) -> Result<(), std::io::Error> {
+    pub(crate) async fn discovery_cache_write(
+        endpoint_url: &str,
+        endpoints: &[ua::EndpointDescription],
+    ) -> Result<(), std::io::Error> {
         let path = Self::discovery_cache_file(endpoint_url).ok_or(std::io::ErrorKind::NotFound)?;
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
