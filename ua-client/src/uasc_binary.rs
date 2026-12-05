@@ -871,33 +871,47 @@ mod tests {
 
     #[tokio::test]
     async fn subsequent_request_returns_receive_failure_without_sending() {
-        todo!()
+        let (error_tx, recv_error) = watch::channel(Some(ua::StatusCode::BadConnectionClosed));
+        let pool = Arc::new(BufferPool::new(2, 128));
+        let config = Arc::new(crate::Config::default());
+        
+        let (_data_tx, data_rx) = mpsc::unbounded_channel();
+        let (_consumed_tx, _consumed_rx) = mpsc::unbounded_channel();
+        
+        let recv = secure_channel::RecvHalf::new(
+            RecvChunk::new(
+                ControlledRecv {
+                    data: data_rx,
+                    consumed: _consumed_tx,
+                },
+                128,
+            ),
+            pool.clone(),
+            SecurityPolicyNone,
+        );
+        let sc_send = secure_channel::SendHalf::new(
+            SendChunk::new(NeverSend, 128),
+            config.clone(),
+            pool.clone(),
+            SecurityPolicyNone,
+        );
+        
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let client = Client {
+            conn: Mutex::new(Some(Conn {
+                req_id: 1,
+                sc_send,
+                sc_recv_join: tokio::spawn(run_secure_channel_recv(recv, pool.clone(), cmd_rx, error_tx)),
+            })),
+            config,
+            decoding_ctx: RwLock::new(binary::DecodingCtx::default()),
+            ns_array: RwLock::new(Vec::new()),
+            tx: cmd_tx,
+            recv_error,
+            recv_pool: pool,
+        };
 
-        // let (tx, _rx) = mpsc::unbounded_channel();
-        // let (error_tx, recv_error) = watch::channel(Some(ua::StatusCode::BadConnectionClosed));
-        // let pool = Arc::new(BufferPool::new(2, 128));
-        // let config = Arc::new(crate::Config::default());
-        // let send = secure_channel::SendHalf::new(
-        //     SendChunk::new(NeverSend, 128),
-        //     config.clone(),
-        //     pool.clone(),
-        //     SecurityPolicyNone,
-        // );
-        // let decoding_ctx = RwLock::new(binary::DecodingCtx::default());
-
-        // let ns_array = RwLock::new(Vec::new());
-        // let client = Client {
-        //     sc_send: Mutex::new((2, Some(send))),
-        //     config,
-        //     decoding_ctx,
-        //     ns_array,
-        //     tx,
-        //     recv_error,
-        //     recv_pool: pool,
-        // };
-
-        // let result = client.send_request(ua::FindServersRequest::default()).await;
-        // assert!(matches!(result, Err(ua::StatusCode::BadConnectionClosed)));
-        // drop(error_tx);
+        let result = client.send_request(ua::FindServersRequest::default()).await;
+        assert!(matches!(result, Err(ua::StatusCode::BadConnectionClosed)));
     }
 }
