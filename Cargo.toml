@@ -4,6 +4,7 @@ members = [
   "tests/plc-mock",
   "ua-browser/src-tauri",
   "ua-cat",
+  "ua-cert-info",
   "ua-client",
   "ua-core",
   "ua-macros",
@@ -41,3 +42,4 @@ serde = { version = "1.0", features = ["derive"] }
 thiserror = "2.0.21"
 tokio = { version = "1", features = ["full"] }
 uuid = "1.28.0"
+x509-parser = "0.18.1"

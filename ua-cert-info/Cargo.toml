@@ -1,0 +1,9 @@
+[package]
+name = "ua-cert-info"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+x509-parser.workspace = true
