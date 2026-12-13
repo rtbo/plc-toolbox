@@ -80,13 +80,15 @@ impl Client {
     }
 
     async fn open_session(&self, session: &config::Session) -> Result<(), ua::StatusCode> {
-        let timeout = self.config().timeout.request;
+        let config = self.config();
+        let timeout = config.timeout.request;
+        let application_uri = config.application_uri.clone();
 
         let req = ua::CreateSessionRequest {
             request_header: requests::req_header(timeout),
             session_name: session.name.as_ref().cloned().unwrap_or_default(),
             client_description: ua::ApplicationDescription {
-                application_uri: session.application_uri.clone(),
+                application_uri,
                 ..Default::default()
             },
             requested_session_timeout: session.timeout as f64,

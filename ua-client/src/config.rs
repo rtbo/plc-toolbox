@@ -111,9 +111,6 @@ pub struct Session {
     /// The name of the session.
     pub name: Option<String>,
 
-    /// The URI of the client application.
-    pub application_uri: String,
-
     /// The requested session timeout in milliseconds.
     /// The default is 5 minutes.
     pub timeout: u32,
@@ -123,9 +120,35 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             name: None,
-            application_uri: "urn:unconfigured-client".to_string(),
             timeout: 300000,
         }
+    }
+}
+
+/// Security configuration for the client connection.
+/// 
+/// By default, the configuration doesn't provide any security.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Security {
+    /// The security mode to use for the connection.
+    /// The default is `MessageSecurityMode::None`.
+    pub mode: ua::MessageSecurityMode,
+
+    /// The client application certificate to use for the connection.
+    /// Can be empty for connections without security (the default).
+    /// 
+    /// Mandatory for connections requiring signing of messages.
+    /// If not empty, it shall be a valid DER-encoded X.509 certificate.
+    pub certificate: Vec<u8>,
+}
+
+
+impl Default for Security {
+    fn default() -> Self {
+        Self {
+            mode: ua::MessageSecurityMode::None,
+            certificate: Vec::new(),
+        }   
     }
 }
 
@@ -135,13 +158,15 @@ pub struct Config {
     /// The URL scheme will determine the stack profile to use for the connection
     pub endpoint_url: String,
 
-    /// The security mode to use for the connection.
-    /// The default is `MessageSecurityMode::None`.
-    pub security: ua::MessageSecurityMode,
+    /// The URI of the client application.
+    pub application_uri: String,
 
     /// The discovery mode to use for the connection.
     /// The default is `Discovery::Cached`.
     pub discovery: Discovery,
+
+    /// The security configuration for the connection.
+    pub security: Security,
 
     /// The URI of the server application.
     /// This is used to filter the endpoints returned by the discovery server.
@@ -173,7 +198,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             endpoint_url: String::new(),
-            security: ua::MessageSecurityMode::None,
+            application_uri: "urn:unconfigured-client".to_string(),
+            security: Security::default(),
             discovery: Discovery::default(),
             server_app_uri: None,
             timeout: Timeout::default(),

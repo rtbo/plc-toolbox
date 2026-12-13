@@ -37,7 +37,7 @@ impl Client {
             config::Discovery::None { server_certificate } => {
                 let endpoint = ua::EndpointDescription {
                     endpoint_url: config.endpoint_url.clone(),
-                    security_mode: config.security,
+                    security_mode: config.security.mode,
                     server: ua::ApplicationDescription {
                         application_uri: config
                             .server_app_uri
@@ -68,7 +68,7 @@ impl Client {
 
         let endpoint = endpoints
             .into_iter()
-            .find(|e| e.endpoint_url.starts_with(scheme) && e.security_mode == config.security);
+            .find(|e| e.endpoint_url.starts_with(scheme) && e.security_mode == config.security.mode);
         endpoint
     }
 
