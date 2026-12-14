@@ -23,6 +23,7 @@ license = "MIT"
 [workspace.dependencies]
 ua-client = { path = "ua-client" }
 ua-core = { path = "ua-core" }
+ua-crypto = { path = "ua-crypto" }
 ua-macros = { path = "ua-macros" }
 ua-nsc = { path = "ua-nsc" }
 

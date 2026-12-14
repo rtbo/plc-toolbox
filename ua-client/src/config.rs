@@ -128,26 +128,62 @@ impl Default for Session {
 /// Security configuration for the client connection.
 /// 
 /// By default, the configuration doesn't provide any security.
+/// Any other configuration requires the `crypto` feature to be enabled, otherwise it will panic at runtime.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Security {
-    /// The security mode to use for the connection.
-    /// The default is `MessageSecurityMode::None`.
-    pub mode: ua::MessageSecurityMode,
+    /// An explicit security mode to use for the connection.
+    /// If not set, the security mode will be determined by the server's capabilities and the client's configuration.
+    /// The preferred mode will be [ua::MessageSecurityMode::SignAndEncrypt](SignAndEncrypt), 
+    /// then [ua::MessageSecurityMode::Sign](Sign), then [ua::MessageSecurityMode::None](None).
+    /// 
+    /// Note that secure connections require the `crypto` feature to be enabled, and all of the following fields to be set:
+    ///  - `certificate`
+    ///  - `private_key`
+    ///  - `pki_store`
+    /// 
+    /// By default, no explicit mode is set.
+    pub explicit_mode: Option<ua::MessageSecurityMode>,
 
+    #[cfg(feature = "crypto")]
     /// The client application certificate to use for the connection.
     /// Can be empty for connections without security (the default).
     /// 
-    /// Mandatory for connections requiring signing of messages.
-    /// If not empty, it shall be a valid DER-encoded X.509 certificate.
+    /// This field is expected to be a DER X.509 encoded certificate.
+    /// You may use the `ua_crypto::der::from_pem` function for basic PEM to DER conversion.
+    /// 
+    /// When provided, the certificate must be valid and verified by the server during the handshake, otherwise the connection will be rejected.
+    /// The URI of the certificate (subject alt name URI) must match the `application_uri` field of the client configuration, otherwise the connection will be rejected.
+    /// (this is not checked locally, but expected to be checked by the server during the handshake)
     pub certificate: Vec<u8>,
+
+    #[cfg(feature = "crypto")]
+    /// The client application private key to use for the connection.
+    /// Can be empty for connections without security (the default).
+    /// 
+    /// This field is expected to be a DER encoded private key.
+    /// You may use the `ua_crypto::der::from_pem` function for basic PEM to DER conversion.
+    /// 
+    /// The key must correspond to the public key of the certificate provided in the `certificate` field.
+    pub private_key: Vec<u8>,
+
+    #[cfg(feature = "crypto")]
+    /// The Public Key Infracstructure (PKI) store configuration used to initialize the trust chain for certificate validation and revocation checking.
+    /// 
+    /// This field is mandatory for secure connections.
+    pub pki_store: Option<ua_crypto::pki::StoreConfig>,
 }
 
 
 impl Default for Security {
     fn default() -> Self {
         Self {
-            mode: ua::MessageSecurityMode::None,
+            explicit_mode: None,
+            #[cfg(feature = "crypto")]
             certificate: Vec::new(),
+            #[cfg(feature = "crypto")]
+            private_key: Vec::new(),
+            #[cfg(feature = "crypto")]
+            pki_store: None,
         }   
     }
 }

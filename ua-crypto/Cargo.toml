@@ -6,3 +6,5 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
+ua-core = { workspace = true }
+x509-parser = { workspace = true }

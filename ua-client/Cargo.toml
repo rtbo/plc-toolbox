@@ -7,9 +7,14 @@ repository.workspace = true
 
 [dependencies]
 ua-core.workspace = true
+ua-crypto = { workspace = true, optional = true }
 
 bytes.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 dirs = "7.0.0"
 md5 = "0.8.1"
+
+[features]
+default = ["crypto"]
+crypto = ["ua-crypto"]

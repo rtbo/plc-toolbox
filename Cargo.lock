@@ -4114,6 +4114,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "ua-core",
+ "ua-crypto",
 ]
 
 [[package]]
@@ -4134,6 +4135,10 @@ dependencies = [
 [[package]]
 name = "ua-crypto"
 version = "0.1.0"
+dependencies = [
+ "ua-core",
+ "x509-parser",
+]
 
 [[package]]
 name = "ua-lab-json"

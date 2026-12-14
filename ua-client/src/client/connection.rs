@@ -37,7 +37,10 @@ impl Client {
             config::Discovery::None { server_certificate } => {
                 let endpoint = ua::EndpointDescription {
                     endpoint_url: config.endpoint_url.clone(),
-                    security_mode: config.security.mode,
+                    security_mode: config
+                        .security
+                        .explicit_mode
+                        .expect("Explicit security mode must be set when discovery is disabled"),
                     server: ua::ApplicationDescription {
                         application_uri: config
                             .server_app_uri
@@ -66,9 +69,13 @@ impl Client {
             .find("://")
             .map(|i| &config.endpoint_url[..i])?;
 
-        let endpoint = endpoints
-            .into_iter()
-            .find(|e| e.endpoint_url.starts_with(scheme) && e.security_mode == config.security.mode);
+        let endpoint = endpoints.into_iter().find(|e| {
+            e.endpoint_url.starts_with(scheme)
+                && config
+                    .security
+                    .explicit_mode
+                    .map_or(true, |mode| e.security_mode == mode)
+        });
         endpoint
     }
 
@@ -99,9 +106,10 @@ impl Client {
 
         let (read_half, write_half) = stream.into_split();
 
-        let stack = uasc_binary::Client::connect(config.clone(), security_policy, write_half, read_half)
-            .await
-            .map_err(|_| ua::StatusCode::BadConnectionRejected)?;
+        let stack =
+            uasc_binary::Client::connect(config.clone(), security_policy, write_half, read_half)
+                .await
+                .map_err(|_| ua::StatusCode::BadConnectionRejected)?;
 
         Ok(Self {
             inner: Arc::new(ClientInner {
