@@ -4132,6 +4132,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ua-crypto"
+version = "0.1.0"
+
+[[package]]
 name = "ua-lab-json"
 version = "0.1.0"
 dependencies = [
