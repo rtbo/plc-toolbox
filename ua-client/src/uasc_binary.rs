@@ -16,7 +16,7 @@ use crate::{Config, config, secure_channel};
 
 impl config::Buffer {
     async fn hello_ack<S: transport::SendData, R: transport::RecvData>(
-        self,
+        &self,
         endpoint_url: String,
         send: &mut SendChunk<S>,
         recv: &mut RecvChunk<R>,
@@ -64,7 +64,7 @@ struct Conn<P, S, R> {
 #[derive(Debug)]
 pub struct Client<P, S, R> {
     conn: Mutex<Option<Conn<P, S, R>>>,
-    config: Arc<Config>,
+    _config: Arc<Config>,
     decoding_ctx: RwLock<binary::DecodingCtx>,
     ns_array: RwLock<Vec<String>>,
     tx: mpsc::UnboundedSender<RecvCommand>,
@@ -92,7 +92,7 @@ where
     R: transport::RecvData + Send + 'static,
 {
     pub async fn connect(
-        config: Config,
+        config: Arc<Config>,
         security_policy: P,
         send: S,
         recv: R,
@@ -101,7 +101,7 @@ where
         let mut send = SendChunk::new(send, 8192);
         let mut recv = RecvChunk::new(recv, 8192);
 
-        let buffer_config = config
+        let negotiated_buffer_config = config
             .buffer
             .hello_ack(
                 config.endpoint_url.clone(),
@@ -111,20 +111,15 @@ where
             )
             .await?;
 
-        send.adjust_max_chunk_size(buffer_config.send_size);
-        recv.adjust_max_chunk_size(buffer_config.recv_size);
+        send.adjust_max_chunk_size(negotiated_buffer_config.send_size);
+        recv.adjust_max_chunk_size(negotiated_buffer_config.recv_size);
 
-        let config = Arc::new(Config {
-            buffer: buffer_config,
-            ..config
-        });
-
-        let (send_pool, recv_pool) = if buffer_config.send_size == buffer_config.recv_size {
-            let pool = Arc::new(BufferPool::new(10, buffer_config.send_size));
+        let (send_pool, recv_pool) = if negotiated_buffer_config.send_size == negotiated_buffer_config.recv_size {
+            let pool = Arc::new(BufferPool::new(10, negotiated_buffer_config.send_size));
             (pool.clone(), pool)
         } else {
-            let send_pool = Arc::new(BufferPool::new(2, buffer_config.send_size));
-            let recv_pool = Arc::new(BufferPool::new(8, buffer_config.recv_size));
+            let send_pool = Arc::new(BufferPool::new(2, negotiated_buffer_config.send_size));
+            let recv_pool = Arc::new(BufferPool::new(8, negotiated_buffer_config.recv_size));
             (send_pool, recv_pool)
         };
 
@@ -132,7 +127,6 @@ where
             security_policy,
             send,
             recv,
-            config.clone(),
             send_pool,
             recv_pool.clone(),
             1,
@@ -157,7 +151,7 @@ where
 
         Ok(Self {
             conn: Mutex::new(Some(conn)),
-            config,
+            _config: config,
             decoding_ctx: RwLock::new(decoding_ctx),
             ns_array: RwLock::new(Vec::new()),
             tx,
@@ -203,10 +197,6 @@ where
         let send = conn.sc_send.into_socket();
         let recv = sc_recv.into_socket();
         Ok((send, recv))
-    }
-
-    pub fn config(&self) -> Arc<Config> {
-        self.config.clone()
     }
 
     pub async fn get_ns_array(&self) -> Result<Vec<String>, ua::StatusCode> {
@@ -873,7 +863,7 @@ mod tests {
     async fn subsequent_request_returns_receive_failure_without_sending() {
         let (error_tx, recv_error) = watch::channel(Some(ua::StatusCode::BadConnectionClosed));
         let pool = Arc::new(BufferPool::new(2, 128));
-        let config = Arc::new(crate::Config::default());
+        let _config = Arc::new(crate::Config::default());
         
         let (_data_tx, data_rx) = mpsc::unbounded_channel();
         let (_consumed_tx, _consumed_rx) = mpsc::unbounded_channel();
@@ -891,7 +881,6 @@ mod tests {
         );
         let sc_send = secure_channel::SendHalf::new(
             SendChunk::new(NeverSend, 128),
-            config.clone(),
             pool.clone(),
             SecurityPolicyNone,
         );
@@ -903,7 +892,7 @@ mod tests {
                 sc_send,
                 sc_recv_join: tokio::spawn(run_secure_channel_recv(recv, pool.clone(), cmd_rx, error_tx)),
             })),
-            config,
+            _config,
             decoding_ctx: RwLock::new(binary::DecodingCtx::default()),
             ns_array: RwLock::new(Vec::new()),
             tx: cmd_tx,

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use ua_core::encoding::binary::{self, Encode};
 use ua_core::ua;
 
@@ -5,7 +7,7 @@ use crate::{Client, Config};
 
 impl Client {
     pub(crate) async fn discover_endpoints(
-        config: Config,
+        config: Arc<Config>,
     ) -> Result<Vec<ua::EndpointDescription>, ua::StatusCode> {
         let endpoint_url = config.endpoint_url.clone();
         let endpoint = ua::EndpointDescription {

@@ -29,6 +29,8 @@ impl Client {
     /// This function will also open a session if requested by the configuration,
     /// and read the server's namespace array if external namespace decoding is configured.
     pub async fn connect(config: Config) -> Result<Self, ua::StatusCode> {
+        let config = Arc::new(config);
+        
         let timeout = config.timeout.connection;
 
         let connect_fut = Self::connect_inner(config);

@@ -9,7 +9,6 @@ pub async fn open<P, S, R>(
     security_policy: P,
     send: SendChunk<S>,
     recv: RecvChunk<R>,
-    config: Arc<crate::Config>,
     send_pool: Arc<BufferPool>,
     recv_pool: Arc<BufferPool>,
     request_id: u32,
@@ -19,7 +18,7 @@ where
     S: transport::SendData + Send,
     R: transport::RecvData + Send,
 {
-    let mut send_half = SendHalf::new(send, config, send_pool, security_policy.clone());
+    let mut send_half = SendHalf::new(send, send_pool, security_policy.clone());
     let mut recv_half = RecvHalf::new(recv, recv_pool.clone(), security_policy);
 
     let msg = ua::OpenSecureChannelRequest {
@@ -51,7 +50,6 @@ where
 #[derive(Debug)]
 pub struct SendHalf<P, S> {
     send: SendChunk<S>,
-    config: Arc<crate::Config>,
     pool: Arc<BufferPool>,
     security_policy: P,
     channel_id: u32,
@@ -66,13 +64,11 @@ where
 {
     pub(super) fn new(
         send: SendChunk<S>,
-        config: Arc<crate::Config>,
         pool: Arc<BufferPool>,
         security_policy: P,
     ) -> Self {
         Self {
             send,
-            config,
             pool,
             security_policy,
             channel_id: 0,
@@ -159,9 +155,11 @@ where
     where
         F: FnOnce(&mut bytes::BytesMut),
     {
+        let max_send_size = self.send.max_chunk_size();
+
         let max_body_len = self
             .security_policy
-            .max_body_size(self.config.buffer.send_size);
+            .max_body_size(max_send_size);
 
         if body_len as usize <= max_body_len {
             // Single chunk message
@@ -443,9 +441,8 @@ mod tests {
     fn send_half() -> SendHalf<MockSecurityPolicy, MockSendData> {
         let pool = Arc::new(BufferPool::new(65536, 10));
         let send = SendChunk::new(MockSendData::new(), 65536);
-        let config = Arc::new(crate::Config::default());
         let policy = MockSecurityPolicy;
-        SendHalf::new(send, config, pool, policy)
+        SendHalf::new(send, pool, policy)
     }
 
     #[test]

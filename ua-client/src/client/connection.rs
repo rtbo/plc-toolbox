@@ -13,7 +13,7 @@ pub(crate) enum StackConnection {
 }
 
 impl Client {
-    pub(super) async fn connect_inner(config: Config) -> Result<Self, ua::StatusCode> {
+    pub(super) async fn connect_inner(config: Arc<Config>) -> Result<Self, ua::StatusCode> {
         let endpoint = match &config.discovery {
             config::Discovery::Cached => {
                 let cached = Self::discovery_cache_read(&config.endpoint_url).await;
@@ -73,7 +73,7 @@ impl Client {
     }
 
     pub(super) async fn connect_inner_endpoint(
-        config: Config,
+        config: Arc<Config>,
         endpoint: ua::EndpointDescription,
         conn: Option<(String, StackConnection)>,
     ) -> Result<Self, ua::StatusCode> {
@@ -99,13 +99,13 @@ impl Client {
 
         let (read_half, write_half) = stream.into_split();
 
-        let stack = uasc_binary::Client::connect(config, security_policy, write_half, read_half)
+        let stack = uasc_binary::Client::connect(config.clone(), security_policy, write_half, read_half)
             .await
             .map_err(|_| ua::StatusCode::BadConnectionRejected)?;
 
         Ok(Self {
             inner: Arc::new(ClientInner {
-                config: stack.config(),
+                config,
                 state: RwLock::new(Default::default()),
                 stack: ClientStack::TcpUascBinary(stack),
             }),

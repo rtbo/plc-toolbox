@@ -42,6 +42,10 @@ impl<S: SendData> SendChunk<S> {
         self.max_chunk_size = new_max_chunk_size;
     }
 
+    pub fn max_chunk_size(&self) -> usize {
+        self.max_chunk_size
+    }
+
     pub async fn send_chunk(&mut self, buf: &bytes::BytesMut) -> Result<(), ua::StatusCode> {
         self.check_size(buf)?;
         self.inner
@@ -90,6 +94,10 @@ impl<S: RecvData> RecvChunk<S> {
         if self.buf.len() > self.max_chunk_size {
             self.buf.truncate(self.max_chunk_size);
         }
+    }
+
+    pub fn max_chunk_size(&self) -> usize {
+        self.max_chunk_size
     }
 
     pub async fn recv_chunk(&mut self, buf: &mut bytes::BytesMut) -> Result<(), ua::StatusCode> {
