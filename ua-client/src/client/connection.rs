@@ -69,14 +69,33 @@ impl Client {
             .find("://")
             .map(|i| &config.endpoint_url[..i])?;
 
-        let endpoint = endpoints.into_iter().find(|e| {
-            e.endpoint_url.starts_with(scheme)
-                && config
-                    .security
-                    .explicit_mode
-                    .map_or(true, |mode| e.security_mode == mode)
-        });
-        endpoint
+        let explicit_mode = config.security.effective_explicit_mode();
+        
+        #[cfg(feature = "crypto")]
+        let compatible_security_policies = ua_crypto::x509::certificate_pubkeyinfo(&config.security.certificate)
+            .map(|pubkeyinfo| {
+                pubkeyinfo.compatible_policies()
+            })
+            .unwrap_or(&[]);
+        
+        #[cfg(not(feature = "crypto"))]
+        let compatible_security_policies: &[&str] = &[];
+
+        let mut compatible_endpoints = endpoints
+            .into_iter()
+            .filter(|e| {
+                let lv1 = e.endpoint_url.starts_with(scheme);
+                let lv2 = explicit_mode.map_or(true, |mode| e.security_mode == mode);
+                let lv3 = e.security_mode == ua::MessageSecurityMode::None
+                    || compatible_security_policies.contains(&e.security_policy_uri.as_str());
+                lv1 && lv2 && lv3
+            })
+            .collect::<Vec<_>>();
+
+        // sort by security mode, descending (more secure modes first)
+        compatible_endpoints.sort_by_key(|e| std::cmp::Reverse(e.security_mode as u32));
+
+        compatible_endpoints.into_iter().next()
     }
 
     pub(super) async fn connect_inner_endpoint(
