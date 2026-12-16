@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use open62541::{ObjectNode, VariableNode, ua};
 use open62541_sys::{
     UA_NS0ID_BASEDATAVARIABLETYPE, UA_NS0ID_FOLDERTYPE, UA_NS0ID_OBJECTSFOLDER, UA_NS0ID_ORGANIZES,
@@ -11,8 +13,33 @@ fn main() -> std::process::ExitCode {
     std::process::ExitCode::SUCCESS
 }
 
+fn pki_path() -> PathBuf {
+    Path::new(file!())
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("pki")
+}
+
+fn pki_file(path: &str) -> Vec<u8> {
+    let path = pki_path().join(path);
+    println!("reading {}", path.display());
+    std::fs::read(&path).unwrap()
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let (server, runner) = open62541::Server::new();
+    let certificate = pki_file("trusted/server_selfsigned.pem");
+    let certificate = open62541::Certificate::from_bytes(&certificate);
+    let privatekey = pki_file("private/server_key.pem");
+    let privatekey = open62541::PrivateKey::from_bytes(&privatekey);
+
+    let (server, runner) =
+        open62541::ServerBuilder::default_with_security_policies(4840, &certificate, &privatekey)
+            .unwrap()
+            .build();
 
     let object_node_id = server.add_object_node(ObjectNode {
         requested_new_node_id: None,
@@ -37,6 +64,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         &variable_node_id,
         &ua::Variant::scalar(ua::String::new("Lorem Ipsum")?),
     )?;
+
+    println!("starting server");
 
     runner.run_until_interrupt()?;
     Ok(())
