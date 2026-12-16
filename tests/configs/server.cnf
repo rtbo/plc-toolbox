@@ -1,0 +1,23 @@
+# Certificat serveur OPC/UA (auto-signé ou signé par une CA)
+[req]
+distinguished_name = req_distinguished_name
+x509_extensions = v3_req
+prompt = no
+
+[req_distinguished_name]
+CN = Server
+O = PlcToolboxTesting
+C = FR
+
+[v3_req]
+basicConstraints = CA:FALSE
+keyUsage = critical, digitalSignature, nonRepudiation, keyEncipherment, dataEncipherment, keyCertSign
+extendedKeyUsage = critical, serverAuth, clientAuth
+subjectAltName = @alt_names
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always,issuer
+
+[alt_names]
+URI = urn:plc-toolbox-testing:server
+DNS.1 = localhost
+IP.1 = 127.0.0.1

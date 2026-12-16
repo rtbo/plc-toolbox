@@ -1,0 +1,24 @@
+# CA racine auto-signée (self-signed)
+[req]
+distinguished_name = req_distinguished_name
+x509_extensions = v3_ca
+prompt = no
+
+[req_distinguished_name]
+CN = Root CA
+O = PlcToolboxTesting
+C = FR
+
+# Extensions pour la génération auto-signée (openssl req -x509)
+[v3_ca]
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always,issuer
+
+# Extensions utilisées quand la CA racine signe un autre certificat
+[v3_intermediate_ca]
+basicConstraints = critical, CA:TRUE, pathlen:0
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always,issuer

@@ -1,0 +1,17 @@
+# CA intermédiaire — signée par la racine
+[req]
+distinguished_name = req_distinguished_name
+prompt = no
+
+[req_distinguished_name]
+CN = Intermediate CA
+O = PlcToolboxTesting
+C = FR
+
+# Extensions appliquées par la CA racine lors de la signature :
+#   openssl x509 -req -extfile intermediate.cnf -extensions v3_intermediate_ca
+[v3_intermediate_ca]
+basicConstraints = critical, CA:TRUE, pathlen:0
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always,issuer
