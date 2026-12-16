@@ -68,7 +68,7 @@ fn print_opcua_cert_info(der_bytes: &[u8]) -> Result<(), String> {
 
     if let Some(sig_oid) = cert.signature_algorithm.algorithm.to_id_string().into() {
         if let Some(iter) = cert.signature_algorithm.algorithm.iter() {
-            let sig_desc = oid_registry::asn1_rs::Oid::from(
+            let sig_desc = asn1_rs::Oid::from(
                 &iter.collect::<Vec<_>>(),
             )
             .ok();
@@ -130,17 +130,30 @@ fn print_opcua_cert_info(der_bytes: &[u8]) -> Result<(), String> {
 
     // Extraction of public key (SubjectPublicKeyInfo)
     let spki = cert.public_key();
-    let pubkey_bits =
-        spki.subject_public_key.data.len() * 8 - spki.subject_public_key.unused_bits as usize;
-
     println!("\n=== PUBLIC KEY (SubjectPublicKeyInfo) ===");
-    println!("  Algorithm OID           : {}", spki.algorithm.algorithm);
-    println!("  Total SPKI bytes        : {} bytes", spki.raw.len());
-    println!(
-        "  Raw key bytes           : {} bytes",
-        spki.subject_public_key.data.len()
-    );
-    println!("  Useful bits (approx)    : {} bits", pubkey_bits);
+    let pubkey = spki.parsed();
+    if let Ok(pubkey) = pubkey {
+        let algo_name = match pubkey {
+            x509_parser::public_key::PublicKey::RSA(_) => "RSA",
+            x509_parser::public_key::PublicKey::EC(_) => "EC",
+            _ => "Unknown",
+        };
+        println!("  Algorithm OID           : {} ({})", spki.algorithm.algorithm, algo_name);
+        println!("  Key size                : {} bits", pubkey.key_size());
+    } else {
+        println!("  Failed to parse public key: {:?}", pubkey);
+        let pubkey_bits =
+            spki.subject_public_key.data.len() * 8 - spki.subject_public_key.unused_bits as usize;
+    
+        println!("  Algorithm OID           : {}", spki.algorithm.algorithm);
+        println!("  Total SPKI bytes        : {} bytes", spki.raw.len());
+        println!(
+            "  Raw key bytes           : {} bytes",
+            spki.subject_public_key.data.len()
+        );
+        println!("  Useful bits (approx)    : {} bits", pubkey_bits);
+    }
+    
 
     Ok(())
 }
