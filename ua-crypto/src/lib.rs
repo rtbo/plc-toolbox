@@ -1,6 +1,10 @@
+mod basic256sha256;
 pub mod der;
 pub mod pki;
+mod rsa;
 pub mod x509;
+
+pub use basic256sha256::Basic256Sha256Policy;
 
 pub const AES256_SHA256_POLICY_URI: &str =
     "http://opcfoundation.org/UA/SecurityPolicy#Aes256_Sha256_RsaPss";
@@ -18,21 +22,25 @@ impl PubKeyInfo {
     pub fn compatible_policies(&self) -> &'static [&'static str] {
         match self {
             PubKeyInfo::Rsa(bits) => match bits {
-                2048..=4096 => &[AES256_SHA256_POLICY_URI, BASIC256_SHA256_POLICY_URI],
+                // 2048..=4096 => &[AES256_SHA256_POLICY_URI, BASIC256_SHA256_POLICY_URI],
+                2048..=4096 => &[BASIC256_SHA256_POLICY_URI],
                 _ => &[],
             },
             PubKeyInfo::Ecc(bits) => match bits {
-                256 => &[ECC_P256_AESGSM_POLICY_URI],
+                // 256 => &[ECC_P256_AESGSM_POLICY_URI],
                 _ => &[],
             },
         }
     }
 }
 
+
 pub trait EncryptionAlgo {
     const URI: &'static str;
 
-    fn block_len(&self) -> usize;
+    fn plain_block_len(&self) -> usize;
+    fn cipher_block_len(&self) -> usize;
+    
     fn encrypt(&self, plaintext: &[u8], ciphertext: &mut [u8]);
     fn decrypt(&self, ciphertext: &[u8], plaintext: &mut [u8]);
 }
@@ -44,17 +52,12 @@ pub trait SignatureAlgo {
     fn verify(&self, message: &[u8], signature: &[u8]) -> bool;
 }
 
-pub trait SecurityPolicy: Sized {
+pub trait SecurityPolicy : Sized {
     const URI: &'static str;
 
-    type Encryption: EncryptionAlgo;
-    type Signature: SignatureAlgo;
+    type AsymEncryption: EncryptionAlgo;
+    type AsymSignature: SignatureAlgo;
 
-    const NONCE_LENGTH: usize;
-
-    fn sym_signature(&self) -> &Self::Signature;
-    fn sym_encryption(&self) -> &Self::Encryption;
-
-    fn asym_signature(&self) -> &Self::Signature;
-    fn asym_encryption(&self) -> &Self::Encryption;
+    fn asym_signature(&self) -> &Self::AsymSignature;
+    fn asym_encryption(&self) -> &Self::AsymEncryption;
 }
