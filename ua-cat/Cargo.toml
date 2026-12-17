@@ -8,5 +8,9 @@ license.workspace = true
 [dependencies]
 ua-core.workspace = true
 ua-client.workspace = true
+ua-crypto = { workspace = true, optional = true }
 tokio.workspace = true
+nanoargs = "0.6.0"
 
+[features]
+crypto = ["ua-core/crypto", "ua-client/crypto", "ua-crypto"]
