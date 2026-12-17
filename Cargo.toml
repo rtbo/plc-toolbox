@@ -1,7 +1,6 @@
 [workspace]
 resolver = "3"
 members = [
-  "tests/plc-mock",
   "ua-browser/src-tauri",
   "ua-cat",
   "ua-cert-info",
