@@ -129,7 +129,7 @@ impl Default for Session {
 ///
 /// By default, the configuration doesn't provide any security.
 /// Any other configuration requires the `crypto` feature to be enabled, otherwise it will panic at runtime.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Security {
     /// An explicit security mode to use for the connection.
     /// If not set, the security mode will be determined by the server's capabilities and the client's configuration.
@@ -171,6 +171,29 @@ pub struct Security {
     ///
     /// This field is mandatory for secure connections.
     pub pki_store: Option<ua_crypto::pki::StoreConfig>,
+}
+
+impl std::fmt::Debug for Security {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut fmt = f.debug_struct("Security");
+        
+        fmt.field("explicit_mode", &self.explicit_mode);
+
+        #[cfg(feature = "crypto")]
+        {
+            fmt.field(
+                "certificate",
+                &format_args!("{} bytes", self.certificate.len()),
+            )
+            .field(
+                "private_key",
+                &format_args!("{} bytes", self.private_key.len()),
+            )
+            .field("pki_store", &self.pki_store);
+        }
+
+        fmt.finish()
+    }
 }
 
 impl Security {
