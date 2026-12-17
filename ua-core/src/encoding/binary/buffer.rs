@@ -108,6 +108,12 @@ impl Buffer {
         self.write_head - self.read_head
     }
 
+    /// Advance the read head by the given distance.
+    pub fn advance_read_head(&mut self, distance: usize) {
+        debug_assert!(self.readable_len() >= distance);
+        self.read_head += distance;
+    }
+
     /// Check if the buffer is empty, i.e. if the read head is equal to the write head.
     pub fn is_empty(&self) -> bool {
         self.write_head == self.read_head
@@ -129,6 +135,15 @@ impl Buffer {
     /// Get the length of the writable bytes in the buffer, from the write head to the end of the buffer.
     pub fn writable_len(&self) -> usize {
         self.size() - self.write_head
+    }
+
+    /// Split the buffer and return `(readable, writable)`.
+    /// This is useful for encoding signature in place.
+    /// The user is responsible to advance the write head by the amount of bytes written.
+    pub fn split_readable_writable(&mut self) -> (&[u8], &mut [u8]) {
+        let (read, write) = self.inner.split_at_mut(self.write_head);
+        let read = &read[self.read_head..];
+        (read, write)
     }
 
     /// Clear the buffer by resetting the read and write heads to zero.
@@ -214,6 +229,15 @@ impl Buffer {
         let len = src.len();
         self.inner[self.write_head..self.write_head + len].copy_from_slice(src);
         self.write_head += len;
+    }
+
+    /// Put `n` times the byte `b` in the writable part.
+    /// This method compiles down to an optimized memset.
+    /// The write head is advanced by `n`.
+    pub fn fill_n(&mut self, n: usize, b: u8) {
+        let next = self.write_head + n;
+        self.inner[self.write_head .. next].fill(b);
+        self.write_head = next;
     }
 
     /// Get a single byte from the buffer and move the read head by one.
