@@ -9,7 +9,7 @@ use ua_core::encoding::binary::{self, Decode, Encode};
 use ua_core::encoding::{self, BinaryEncodingId, Ns0BinaryEncodingId};
 use ua_core::transport::{self, RecvChunk, SendChunk};
 use ua_core::uacp::{self, Msg};
-use ua_core::{BufferPool, SecurityPolicy, ua, uasc};
+use ua_core::{BufferPool, ua, uasc};
 
 use crate::smallmap::SmallMap;
 use crate::{Config, config, secure_channel};
@@ -55,15 +55,15 @@ impl config::Buffer {
 }
 
 #[derive(Debug)]
-struct Conn<P, S, R> {
+struct Conn<S, R> {
     req_id: u32,
-    sc_send: secure_channel::SendHalf<P, S>,
-    sc_recv_join: JoinHandle<secure_channel::RecvHalf<P, R>>,
+    sc_send: secure_channel::SendHalf<S>,
+    sc_recv_join: JoinHandle<secure_channel::RecvHalf<R>>,
 }
 
 #[derive(Debug)]
-pub struct Client<P, S, R> {
-    conn: Mutex<Option<Conn<P, S, R>>>,
+pub struct Client<S, R> {
+    conn: Mutex<Option<Conn<S, R>>>,
     _config: Arc<Config>,
     decoding_ctx: RwLock<binary::DecodingCtx>,
     ns_array: RwLock<Vec<String>>,
@@ -85,17 +85,17 @@ enum RecvCommand {
     Close(oneshot::Sender<()>),
 }
 
-impl<P, S, R> Client<P, S, R>
+impl<S, R> Client<S, R>
 where
-    P: SecurityPolicy + Clone + Send + 'static,
     S: transport::SendData + Send,
     R: transport::RecvData + Send + 'static,
 {
     pub async fn connect(
         config: Arc<Config>,
-        security_policy: P,
         send: S,
         recv: R,
+        security_policy: ua_core::SecurityPolicy,
+        security_mode: ua::MessageSecurityMode,
     ) -> Result<Self, ua::StatusCode> {
         let decoding_ctx = binary::DecodingCtx::default();
         let mut send = SendChunk::new(send, 8192);
@@ -114,21 +114,23 @@ where
         send.adjust_remote_buffer_size(negotiated_buffer_config.send_size);
         recv.adjust_buffer_size(negotiated_buffer_config.recv_size);
 
-        let (send_pool, recv_pool) = if negotiated_buffer_config.send_size == negotiated_buffer_config.recv_size {
-            let pool = Arc::new(BufferPool::new(10, negotiated_buffer_config.send_size));
-            (pool.clone(), pool)
-        } else {
-            let send_pool = Arc::new(BufferPool::new(2, negotiated_buffer_config.send_size));
-            let recv_pool = Arc::new(BufferPool::new(8, negotiated_buffer_config.recv_size));
-            (send_pool, recv_pool)
-        };
+        let (send_pool, recv_pool) =
+            if negotiated_buffer_config.send_size == negotiated_buffer_config.recv_size {
+                let pool = Arc::new(BufferPool::new(10, negotiated_buffer_config.send_size));
+                (pool.clone(), pool)
+            } else {
+                let send_pool = Arc::new(BufferPool::new(2, negotiated_buffer_config.send_size));
+                let recv_pool = Arc::new(BufferPool::new(8, negotiated_buffer_config.recv_size));
+                (send_pool, recv_pool)
+            };
 
         let (sc_send, sc_recv) = secure_channel::open(
-            security_policy,
             send,
             recv,
             send_pool,
             recv_pool.clone(),
+            Arc::new(security_policy),
+            security_mode,
             1,
         )
         .await?;
@@ -308,14 +310,13 @@ where
     }
 }
 
-async fn run_secure_channel_recv<P, R>(
-    mut recv_half: secure_channel::RecvHalf<P, R>,
+async fn run_secure_channel_recv<R>(
+    mut recv_half: secure_channel::RecvHalf<R>,
     recv_pool: Arc<BufferPool>,
     mut rx: mpsc::UnboundedReceiver<RecvCommand>,
     error_tx: watch::Sender<Option<ua::StatusCode>>,
-) -> secure_channel::RecvHalf<P, R>
+) -> secure_channel::RecvHalf<R>
 where
-    P: SecurityPolicy,
     R: transport::RecvData + Send + 'static,
 {
     let mut response_cache: SmallMap<u32, Result<RecvResponse, ua::StatusCode>> =
@@ -431,7 +432,7 @@ mod tests {
     use std::time::Duration;
 
     use ua_core::transport::RecvData;
-    use ua_core::{SecurityPolicyNone, uasc};
+    use ua_core::{SecurityPolicy, uasc};
 
     use super::*;
 
@@ -441,10 +442,7 @@ mod tests {
     }
 
     impl RecvData for ControlledRecv {
-        async fn recv_data(
-            &mut self,
-            buf: &mut binary::Buffer,
-        ) -> Result<usize, tokio::io::Error> {
+        async fn recv_data(&mut self, buf: &mut binary::Buffer) -> Result<usize, tokio::io::Error> {
             match self.data.recv().await {
                 Some(data) => {
                     let len = data.len();
@@ -472,10 +470,7 @@ mod tests {
     }
 
     impl RecvData for FailWithQueuedRequests {
-        async fn recv_data(
-            &mut self,
-            buf: &mut binary::Buffer,
-        ) -> Result<usize, tokio::io::Error> {
+        async fn recv_data(&mut self, buf: &mut binary::Buffer) -> Result<usize, tokio::io::Error> {
             if let Some(mut data) = self.first_response.take() {
                 return Ok(data.drain_bytes_to(buf));
             }
@@ -538,7 +533,7 @@ mod tests {
                     256,
                 ),
                 pool.clone(),
-                SecurityPolicyNone,
+                Arc::new(SecurityPolicy::None),
             );
             let task = tokio::spawn(run_secure_channel_recv(recv, pool, cmd_rx, error_tx));
             let (first_tx, mut first_rx) = oneshot::channel();
@@ -555,7 +550,10 @@ mod tests {
             chunks.concat(&response_chunk(1, 3, uasc::IsFinal::Continue, b"middle "));
             chunks.concat(&response(3, 4, b"barrier"));
             data_tx.send(chunks).unwrap();
-            assert_eq!(&barrier_rx.await.unwrap().unwrap().buf.readable(), b"barrier");
+            assert_eq!(
+                &barrier_rx.await.unwrap().unwrap().buf.readable(),
+                b"barrier"
+            );
             assert!(matches!(
                 first_rx.try_recv(),
                 Err(oneshot::error::TryRecvError::Empty)
@@ -614,7 +612,7 @@ mod tests {
                     256,
                 ),
                 pool.clone(),
-                SecurityPolicyNone,
+                Arc::new(SecurityPolicy::None),
             );
             let task = tokio::spawn(run_secure_channel_recv(recv, pool, cmd_rx, error_tx));
 
@@ -633,12 +631,25 @@ mod tests {
             let mut chunks = response_chunk(1, 1, uasc::IsFinal::Continue, b"discard ");
             chunks.concat(&response_chunk(2, 2, uasc::IsFinal::Continue, b"keep "));
             chunks.concat(&response_chunk(1, 3, uasc::IsFinal::Continue, b"this"));
-            chunks.concat(&response_chunk(1, 4, uasc::IsFinal::Abort, error_body.readable()));
-            chunks.concat(&response_chunk(4, 5, uasc::IsFinal::Abort, error_body.readable()));
+            chunks.concat(&response_chunk(
+                1,
+                4,
+                uasc::IsFinal::Abort,
+                error_body.readable(),
+            ));
+            chunks.concat(&response_chunk(
+                4,
+                5,
+                uasc::IsFinal::Abort,
+                error_body.readable(),
+            ));
             chunks.concat(&response(2, 6, b"this"));
             chunks.concat(&response(3, 7, b"barrier"));
             data_tx.send(chunks).unwrap();
-            assert_eq!(barrier_rx.await.unwrap().unwrap().buf.readable(), b"barrier");
+            assert_eq!(
+                barrier_rx.await.unwrap().unwrap().buf.readable(),
+                b"barrier"
+            );
 
             for id in [1, 4] {
                 let (tx, rx) = oneshot::channel();
@@ -672,9 +683,17 @@ mod tests {
                 .send(RecvCommand::GetResponse(6, barrier_tx))
                 .unwrap();
             data_tx.send(response(6, 9, b"barrier")).unwrap();
-            assert_eq!(barrier_rx.await.unwrap().unwrap().buf.readable(), b"barrier");
+            assert_eq!(
+                barrier_rx.await.unwrap().unwrap().buf.readable(),
+                b"barrier"
+            );
             let mut chunks = response_chunk(5, 10, uasc::IsFinal::Continue, b"discard");
-            chunks.concat(&response_chunk(5, 11, uasc::IsFinal::Abort, error_body.readable()));
+            chunks.concat(&response_chunk(
+                5,
+                11,
+                uasc::IsFinal::Abort,
+                error_body.readable(),
+            ));
             data_tx.send(chunks).unwrap();
             let mut aborted = pending_rx.await.unwrap().unwrap();
             assert!(!aborted.is_ok);
@@ -708,7 +727,7 @@ mod tests {
                     128,
                 ),
                 pool.clone(),
-                SecurityPolicyNone,
+                Arc::new(SecurityPolicy::None),
             );
             let task = tokio::spawn(run_secure_channel_recv(recv, pool, cmd_rx, error_tx));
 
@@ -757,7 +776,7 @@ mod tests {
                     128,
                 ),
                 pool.clone(),
-                SecurityPolicyNone,
+                Arc::new(SecurityPolicy::None),
             );
             let task = tokio::spawn(run_secure_channel_recv(recv, pool, cmd_rx, error_tx));
             let (first_tx, first_rx) = oneshot::channel();
@@ -800,7 +819,7 @@ mod tests {
                     128,
                 ),
                 pool.clone(),
-                SecurityPolicyNone,
+                Arc::new(SecurityPolicy::None),
             );
             let task = tokio::spawn(run_secure_channel_recv(recv, pool, cmd_rx, error_tx));
 
@@ -850,7 +869,7 @@ mod tests {
                 128,
             ),
             pool.clone(),
-            SecurityPolicyNone,
+            Arc::new(SecurityPolicy::None),
         );
 
         run_secure_channel_recv(recv, pool, cmd_rx, error_tx).await;
@@ -881,12 +900,13 @@ mod tests {
                 128,
             ),
             pool.clone(),
-            SecurityPolicyNone,
+            Arc::new(SecurityPolicy::None),
         );
         let sc_send = secure_channel::SendHalf::new(
             SendChunk::new(NeverSend, 128),
             pool.clone(),
-            SecurityPolicyNone,
+            Arc::new(SecurityPolicy::None),
+            ua::MessageSecurityMode::None,
         );
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -894,7 +914,12 @@ mod tests {
             conn: Mutex::new(Some(Conn {
                 req_id: 1,
                 sc_send,
-                sc_recv_join: tokio::spawn(run_secure_channel_recv(recv, pool.clone(), cmd_rx, error_tx)),
+                sc_recv_join: tokio::spawn(run_secure_channel_recv(
+                    recv,
+                    pool.clone(),
+                    cmd_rx,
+                    error_tx,
+                )),
             })),
             _config,
             decoding_ctx: RwLock::new(binary::DecodingCtx::default()),

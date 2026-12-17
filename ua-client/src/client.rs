@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use tokio::net;
 use tokio::sync::RwLock;
-use ua_core::{SecurityPolicyNone, ns0, ua};
+use ua_core::{ns0, ua};
 
 use crate::{Config, config, uasc_binary};
 
@@ -168,6 +168,6 @@ struct ClientInner {
 #[derive(Debug)]
 enum ClientStack {
     TcpUascBinary(
-        uasc_binary::Client<SecurityPolicyNone, net::tcp::OwnedWriteHalf, net::tcp::OwnedReadHalf>,
+        uasc_binary::Client<net::tcp::OwnedWriteHalf, net::tcp::OwnedReadHalf>,
     ),
 }

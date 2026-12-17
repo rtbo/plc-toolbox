@@ -5,6 +5,28 @@ use ua_macros::{DecodeBinary, EncodeBinary};
 use crate::encoding::binary;
 use crate::ua;
 
+pub fn verify_err(buf: &mut binary::Buffer) -> Result<(), ua::StatusCode> {
+    if buf.readable_len() < 8 {
+        return Err(ua::StatusCode::BadDecodingError);
+    }
+    let chunk = buf.readable();
+    let typ = &chunk[..3];
+    let _reserved = chunk[3];
+    let length = u32::from_le_bytes(chunk[4..8].try_into().unwrap());
+    if length as usize != chunk.len() {
+        return Err(ua::StatusCode::BadDecodingError);
+    }
+    
+    if typ == b"ERR" {
+        buf.advance_read_head(8);
+        let err = Error::decode(buf, &Default::default())?;
+        println!("returning error from UACP: {:?}", err);
+        return Err(err.code);
+    }
+    
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MsgType {
     Hello,

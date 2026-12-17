@@ -3,22 +3,22 @@ use std::sync::Arc;
 use ua_core::encoding::Ns0BinaryEncodingId;
 use ua_core::encoding::binary::{self, Decode, Encode};
 use ua_core::transport::{self, RecvChunk, SendChunk};
-use ua_core::{BufferPool, SecurityPolicy, ua, uasc};
+use ua_core::{BufferPool, SecurityPolicy, ua, uacp, uasc};
 
-pub async fn open<P, S, R>(
-    security_policy: P,
+pub async fn open<S, R>(
     send: SendChunk<S>,
     recv: RecvChunk<R>,
     send_pool: Arc<BufferPool>,
     recv_pool: Arc<BufferPool>,
+    security_policy: Arc<SecurityPolicy>,
+    security_mode: ua::MessageSecurityMode,
     request_id: u32,
-) -> Result<(SendHalf<P, S>, RecvHalf<P, R>), ua::StatusCode>
+) -> Result<(SendHalf<S>, RecvHalf<R>), ua::StatusCode>
 where
-    P: SecurityPolicy + Clone,
     S: transport::SendData + Send,
     R: transport::RecvData + Send,
 {
-    let mut send_half = SendHalf::new(send, send_pool, security_policy.clone());
+    let mut send_half = SendHalf::new(send, send_pool, security_policy.clone(), security_mode);
     let mut recv_half = RecvHalf::new(recv, recv_pool.clone(), security_policy);
 
     let msg = ua::OpenSecureChannelRequest {
@@ -34,6 +34,7 @@ where
     };
 
     send_half.send_open(msg, request_id).await?;
+    println!("Sent OpenSecureChannelRequest with request_id: {}", request_id);
 
     let rsp = recv_pool
         .with_buffer(async |recv_buf| recv_half.recv_open(recv_buf, request_id).await)
@@ -48,29 +49,31 @@ where
 }
 
 #[derive(Debug)]
-pub struct SendHalf<P, S> {
+pub struct SendHalf<S> {
     send: SendChunk<S>,
     pool: Arc<BufferPool>,
-    security_policy: P,
+    security_policy: Arc<SecurityPolicy>,
+    security_mode: ua::MessageSecurityMode,
     channel_id: u32,
     token_id: u32,
     sequence_number: u32,
 }
 
-impl<P, S> SendHalf<P, S>
+impl<S> SendHalf<S>
 where
-    P: SecurityPolicy,
     S: transport::SendData + Send,
 {
     pub(super) fn new(
         send: SendChunk<S>,
         pool: Arc<BufferPool>,
-        security_policy: P,
+        security_policy: Arc<SecurityPolicy>,
+        security_mode: ua::MessageSecurityMode,
     ) -> Self {
         Self {
             send,
             pool,
             security_policy,
+            security_mode,
             channel_id: 0,
             token_id: 0,
             sequence_number: 0,
@@ -82,17 +85,30 @@ where
         msg: ua::OpenSecureChannelRequest,
         request_id: u32,
     ) -> Result<(), ua::StatusCode> {
+        let security_header = self.security_policy.opn_security_header();
+
         let encoding_node_id = ua::OpenSecureChannelRequest::BINARY_ENCODING_NODE_ID;
         let body_len = encoding_node_id.encoded_len() + msg.encoded_len();
 
-        let security_header = self.security_policy.asymmetric_security_header();
+        let msg_len = uasc::Header::LEN
+            + security_header.encoded_len()
+            + match self.security_mode {
+                ua::MessageSecurityMode::None => uasc::SequenceHeader::LEN + body_len,
+                ua::MessageSecurityMode::Sign => {
+                    uasc::SequenceHeader::LEN + self.security_policy.opn_signature_len() as u32
+                }
+                ua::MessageSecurityMode::SignAndEncrypt => {
+                    self.security_policy.opn_padded_signed_encrypted_len(
+                        (uasc::SequenceHeader::LEN + body_len) as usize,
+                    ) as u32
+                }
+                _ => unreachable!(),
+            };
+
         let header = uasc::Header {
             msg_type: uasc::MsgType::Open,
             is_final: uasc::IsFinal::Final,
-            msg_size: uasc::Header::LEN
-                + security_header.encoded_len()
-                + uasc::SequenceHeader::LEN
-                + body_len,
+            msg_size: msg_len,
             secure_channel_id: self.channel_id,
         };
 
@@ -105,12 +121,36 @@ where
             .with_buffer(async |buf| {
                 header.encode(buf);
                 security_header.encode(buf);
+
+                let encrypt_start = buf.write_head();
+
                 seq_header.encode(buf);
                 encoding_node_id.encode(buf);
                 msg.encode(buf);
-                self.security_policy
-                    .send_msg_chunk(&mut self.send, buf)
-                    .await
+
+                match self.security_mode {
+                    ua::MessageSecurityMode::None => {}
+                    ua::MessageSecurityMode::Sign => {
+                        self.security_policy.opn_sign(buf);
+                    }
+                    ua::MessageSecurityMode::SignAndEncrypt => {
+                        let mut cipher_buf = self.pool.acquire().await;
+                        self.security_policy.opn_pad_sign_encrypt(
+                            buf,
+                            &mut cipher_buf,
+                            encrypt_start,
+                        );
+                        std::mem::swap(buf, &mut cipher_buf);
+                        self.pool.release(cipher_buf).await;
+                    }
+                    _ => unreachable!(),
+                }
+
+                println!(
+                    "Sending OpenSecureChannelRequest with msg_size: {}",
+                    buf.readable_len()
+                );
+                self.send.send_chunk(buf).await
             })
             .await?;
 
@@ -157,9 +197,7 @@ where
     {
         let max_send_size = self.send.remote_buffer_size();
 
-        let max_body_len = self
-            .security_policy
-            .max_body_size(max_send_size);
+        let max_body_len = self.security_policy.max_body_size(max_send_size);
 
         if body_len as usize <= max_body_len {
             // Single chunk message
@@ -238,9 +276,7 @@ where
                 security_header.encode(buf);
                 seq_header.encode(buf);
                 encode_fn(buf);
-                self.security_policy
-                    .send_msg_chunk(&mut self.send, buf)
-                    .await
+                self.send.send_chunk(buf).await
             })
             .await?;
 
@@ -255,9 +291,9 @@ where
 }
 
 #[derive(Debug)]
-pub struct RecvHalf<P, R> {
+pub struct RecvHalf<R> {
     recv: RecvChunk<R>,
-    security_policy: P,
+    security_policy: Arc<SecurityPolicy>,
     _pool: Arc<BufferPool>,
     decoding_ctx: binary::DecodingCtx,
     channel_id: u32,
@@ -271,12 +307,15 @@ pub struct RecvChunkInfo {
     pub is_final: uasc::IsFinal,
 }
 
-impl<P, R> RecvHalf<P, R>
+impl<R> RecvHalf<R>
 where
-    P: SecurityPolicy,
     R: transport::RecvData + Send,
 {
-    pub(super) fn new(recv: RecvChunk<R>, pool: Arc<BufferPool>, security_policy: P) -> Self {
+    pub(super) fn new(
+        recv: RecvChunk<R>,
+        pool: Arc<BufferPool>,
+        security_policy: Arc<SecurityPolicy>,
+    ) -> Self {
         Self {
             recv,
             _pool: pool,
@@ -294,11 +333,12 @@ where
         buf: &mut binary::Buffer,
         request_id: u32,
     ) -> Result<ua::OpenSecureChannelResponse, ua::StatusCode> {
-        self.security_policy
-            .recv_msg_chunk(&mut self.recv, buf)
-            .await?;
+        self.recv.recv_chunk(buf).await?;
 
+        uacp::verify_err(buf)?;
+        
         let header = uasc::Header::decode(buf, &self.decoding_ctx)?;
+        
         if header.msg_type != uasc::MsgType::Open || header.is_final != uasc::IsFinal::Final {
             return Err(ua::StatusCode::BadTcpMessageTypeInvalid);
         }
@@ -337,10 +377,10 @@ where
         &mut self,
         buf: &mut binary::Buffer,
     ) -> Result<RecvChunkInfo, ua::StatusCode> {
-        self.security_policy
-            .recv_msg_chunk(&mut self.recv, buf)
-            .await?;
+        self.recv.recv_chunk(buf).await?;
 
+        uacp::verify_err(buf)?;
+        
         let header = uasc::Header::decode(buf, &self.decoding_ctx)?;
 
         if header.msg_type != uasc::MsgType::Msg {
@@ -393,55 +433,11 @@ mod tests {
         }
     }
 
-    struct MockSecurityPolicy;
-
-    impl SecurityPolicy for MockSecurityPolicy {
-        fn uri(&self) -> &'static str {
-            "http://opcfoundation.org/UA/SecurityPolicy#None"
-        }
-
-        fn max_body_size(&self, max_send_size: usize) -> usize {
-            // Similar to SecurityPolicyNone: buffer size minus headers
-            max_send_size
-                - uasc::Header::LEN as usize
-                - uasc::SymmetricSecurityHeader::LEN as usize
-                - uasc::SequenceHeader::LEN as usize
-        }
-
-        fn asymmetric_security_header(&self) -> uasc::AsymmetricSecurityHeader {
-            uasc::AsymmetricSecurityHeader {
-                security_policy_uri: Some(self.uri().to_string()),
-                sender_certificate: None,
-                receiver_certificate_thumbprint: None,
-            }
-        }
-
-        async fn send_msg_chunk<T: transport::SendData + Send>(
-            &mut self,
-            stream: &mut transport::SendChunk<T>,
-            buf: &binary::Buffer,
-        ) -> Result<(), ua::StatusCode> {
-            stream
-                .send_chunk(buf)
-                .await
-                .map_err(|_| ua::StatusCode::BadCommunicationError)?;
-            Ok(())
-        }
-
-        async fn recv_msg_chunk<T: transport::RecvData + Send>(
-            &mut self,
-            stream: &mut transport::RecvChunk<T>,
-            buf: &mut binary::Buffer,
-        ) -> Result<(), ua::StatusCode> {
-            stream.recv_chunk(buf).await
-        }
-    }
-
-    fn send_half() -> SendHalf<MockSecurityPolicy, MockSendData> {
+    fn send_half() -> SendHalf<MockSendData> {
         let pool = Arc::new(BufferPool::new(10, 65536));
         let send = SendChunk::new(MockSendData::new(), 65536);
-        let policy = MockSecurityPolicy;
-        SendHalf::new(send, pool, policy)
+        let policy = Arc::new(SecurityPolicy::None);
+        SendHalf::new(send, pool, policy, ua::MessageSecurityMode::None)
     }
 
     #[test]
