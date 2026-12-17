@@ -5,6 +5,7 @@ mod rsa;
 pub mod x509;
 
 pub use basic256sha256::Basic256Sha256Policy;
+use sha1::Digest;
 
 pub const AES256_SHA256_POLICY_URI: &str =
     "http://opcfoundation.org/UA/SecurityPolicy#Aes256_Sha256_RsaPss";
@@ -41,14 +42,17 @@ pub trait EncryptionAlgo {
     fn plain_block_len(&self) -> usize;
     fn cipher_block_len(&self) -> usize;
     
-    fn encrypt(&self, plaintext: &[u8], ciphertext: &mut [u8]);
+    fn encrypt(&self, plaintext: &[u8], ciphertext: &mut [u8]) -> usize;
     fn decrypt(&self, ciphertext: &[u8], plaintext: &mut [u8]);
 }
 
 pub trait SignatureAlgo {
     const URI: &'static str;
 
-    fn sign(&self, message: &[u8], signature: &mut [u8]);
+    /// The length of the signature in bytes
+    const LEN: usize;
+    
+    fn sign(&self, message: &[u8], buffer: &mut [u8]);
     fn verify(&self, message: &[u8], signature: &[u8]) -> bool;
 }
 
@@ -60,4 +64,12 @@ pub trait SecurityPolicy : Sized {
 
     fn asym_signature(&self) -> &Self::AsymSignature;
     fn asym_encryption(&self) -> &Self::AsymEncryption;
+
+    fn local_certificate(&self) -> &[u8];
+    fn remote_certificate(&self) -> &[u8];
+
+    fn remote_certificate_sha1(&self) -> [u8; 20] {
+        let result = sha1::Sha1::digest(self.remote_certificate());
+        result.into()
+    }
 }
