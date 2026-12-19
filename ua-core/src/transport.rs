@@ -1,21 +1,20 @@
-use bytes::Buf;
 use tokio::io;
 
-use crate::ua;
+use crate::{encoding::binary, ua};
 
 pub mod tcp;
 
 pub trait SendData {
     fn send_data(
         &mut self,
-        data: &bytes::BytesMut,
+        data: &binary::Buffer,
     ) -> impl Future<Output = Result<(), io::Error>> + Send;
 }
 
 pub trait RecvData {
     fn recv_data(
         &mut self,
-        data: &mut bytes::BytesMut,
+        data: &mut binary::Buffer,
     ) -> impl Future<Output = Result<usize, io::Error>> + Send;
 }
 
@@ -27,26 +26,26 @@ pub trait SplitTransport {
 #[derive(Debug)]
 pub struct SendChunk<S> {
     inner: S,
-    max_chunk_size: usize,
+    remote_buffer_size: usize,
 }
 
 impl<S: SendData> SendChunk<S> {
-    pub fn new(inner: S, max_chunk_size: usize) -> Self {
+    pub fn new(inner: S, remote_buffer_size: usize) -> Self {
         Self {
             inner,
-            max_chunk_size,
+            remote_buffer_size,
         }
     }
 
-    pub fn adjust_max_chunk_size(&mut self, new_max_chunk_size: usize) {
-        self.max_chunk_size = new_max_chunk_size;
+    pub fn adjust_remote_buffer_size(&mut self, new_buffer_size: usize) {
+        self.remote_buffer_size = new_buffer_size;
     }
 
-    pub fn max_chunk_size(&self) -> usize {
-        self.max_chunk_size
+    pub fn remote_buffer_size(&self) -> usize {
+        self.remote_buffer_size
     }
 
-    pub async fn send_chunk(&mut self, buf: &bytes::BytesMut) -> Result<(), ua::StatusCode> {
+    pub async fn send_chunk(&mut self, buf: &binary::Buffer) -> Result<(), ua::StatusCode> {
         self.check_size(buf)?;
         self.inner
             .send_data(buf)
@@ -54,15 +53,16 @@ impl<S: SendData> SendChunk<S> {
             .map_err(|_| ua::StatusCode::BadCommunicationError)
     }
 
-    fn check_size(&self, buf: &bytes::BytesMut) -> Result<(), ua::StatusCode> {
-        if buf.remaining() < 8 {
+    fn check_size(&self, buf: &binary::Buffer) -> Result<(), ua::StatusCode> {
+        if buf.read_head() != 0 || buf.readable_len() < 8 {
+            return Err(ua::StatusCode::BadInternalError);
+        }
+        let bytes = buf.readable();
+        let msg_len = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+        if msg_len != bytes.len() as u32 {
             return Err(ua::StatusCode::BadEncodingError);
         }
-        let msg_len = u32::from_le_bytes(buf[4..8].try_into().unwrap());
-        if msg_len != buf.remaining() as u32 {
-            return Err(ua::StatusCode::BadEncodingError);
-        }
-        if msg_len as usize > self.max_chunk_size {
+        if msg_len as usize > self.remote_buffer_size {
             return Err(ua::StatusCode::BadTcpMessageTooLarge);
         }
         Ok(())
@@ -76,46 +76,41 @@ impl<S: SendData> SendChunk<S> {
 #[derive(Debug)]
 pub struct RecvChunk<S> {
     inner: S,
-    buf: bytes::BytesMut,
-    max_chunk_size: usize,
+    buf: binary::Buffer,
 }
 
 impl<S: RecvData> RecvChunk<S> {
-    pub fn new(inner: S, max_chunk_size: usize) -> Self {
+    pub fn new(inner: S, buffer_size: usize) -> Self {
         Self {
             inner,
-            buf: bytes::BytesMut::new(),
-            max_chunk_size,
+            buf: binary::Buffer::with_size(buffer_size),
         }
     }
 
-    pub fn adjust_max_chunk_size(&mut self, new_max_chunk_size: usize) {
-        self.max_chunk_size = new_max_chunk_size;
-        if self.buf.len() > self.max_chunk_size {
-            self.buf.truncate(self.max_chunk_size);
-        }
+    pub fn adjust_buffer_size(&mut self, new_buffer_size: usize) {
+        self.buf.resize(new_buffer_size)
     }
 
-    pub fn max_chunk_size(&self) -> usize {
-        self.max_chunk_size
+    pub fn buffer_size(&self) -> usize {
+        self.buf.size()
     }
 
-    pub async fn recv_chunk(&mut self, buf: &mut bytes::BytesMut) -> Result<(), ua::StatusCode> {
-        debug_assert!(buf.is_empty());
-        debug_assert!(buf.capacity() >= self.max_chunk_size);
+    pub async fn recv_chunk(&mut self, buf: &mut binary::Buffer) -> Result<(), ua::StatusCode> {
+        debug_assert!(buf.write_head() == 0);
+        debug_assert!(buf.writable_len() >= self.buffer_size());
 
         self.fill_up_to(buf, 8).await?;
 
-        let msg_len = u32::from_le_bytes(buf[4..8].try_into().unwrap());
-        if msg_len as usize > self.max_chunk_size {
+        let msg_len = u32::from_le_bytes(buf.readable()[4..8].try_into().unwrap());
+        if msg_len as usize > self.buf.size() {
             return Err(ua::StatusCode::BadTcpMessageTooLarge);
         }
 
         self.fill_up_to(buf, msg_len as usize).await?;
 
         if buf.len() > msg_len as usize {
-            self.buf.extend_from_slice(&buf[msg_len as usize..]);
-            buf.truncate(msg_len as usize);
+            let excess = buf.len() - msg_len as usize;
+            buf.transfer_last_bytes_to(&mut self.buf, excess);
         }
 
         Ok(())
@@ -123,16 +118,15 @@ impl<S: RecvData> RecvChunk<S> {
 
     async fn fill_up_to(
         &mut self,
-        buf: &mut bytes::BytesMut,
+        buf: &mut binary::Buffer,
         n: usize,
     ) -> Result<(), ua::StatusCode> {
         if !self.buf.is_empty() {
-            let copied_len = self.buf.len().min(n.saturating_sub(buf.len()));
-            buf.extend_from_slice(&self.buf[..copied_len]);
-            self.buf.advance(copied_len);
+            let copied_len = self.buf.readable_len().min(n.saturating_sub(buf.readable_len()));
+            self.buf.transfer_bytes_to(buf, copied_len);
         }
 
-        while buf.len() < n {
+        while buf.readable_len() < n {
             let m = self
                 .inner
                 .recv_data(buf)
@@ -156,21 +150,22 @@ mod tests {
 
     use super::*;
 
-    struct ScriptedRecv(VecDeque<bytes::BytesMut>);
+    struct ScriptedRecv(VecDeque<binary::Buffer>);
 
     impl RecvData for ScriptedRecv {
-        async fn recv_data(&mut self, buf: &mut bytes::BytesMut) -> Result<usize, io::Error> {
+        async fn recv_data(&mut self, buf: &mut binary::Buffer) -> Result<usize, io::Error> {
             let data = self.0.pop_front().unwrap_or_default();
-            buf.extend_from_slice(&data);
+            buf.put_bytes(data.readable());
             Ok(data.len())
         }
     }
 
-    fn chunk(body: &[u8]) -> bytes::BytesMut {
-        let mut buf = bytes::BytesMut::from(&b"MSGF"[..]);
-        buf.extend_from_slice(&(8 + body.len() as u32).to_le_bytes());
-        buf.extend_from_slice(body);
-        buf
+    fn chunk(body: &[u8]) -> binary::Buffer {
+        let mut chunk = binary::Buffer::with_size(8 + body.len());
+        chunk.put_bytes(b"MSGF");
+        chunk.put_u32(8 + body.len() as u32);
+        chunk.put_bytes(body);
+        chunk
     }
 
     #[tokio::test]
@@ -181,19 +176,19 @@ mod tests {
             chunk(b"three"),
             chunk(b"four"),
         ];
-        let mut combined = bytes::BytesMut::new();
+        let mut combined = binary::Buffer::with_size(1024);
         for chunk in &chunks[..3] {
-            combined.extend_from_slice(chunk);
+            combined.put_bytes(chunk.readable());
         }
         let mut recv = RecvChunk::new(
             ScriptedRecv(VecDeque::from([combined, chunks[3].clone()])),
             128,
         );
-        let mut buf = bytes::BytesMut::with_capacity(128);
+        let mut buf = binary::Buffer::with_size(128);
 
         for expected in chunks {
             recv.recv_chunk(&mut buf).await.unwrap();
-            assert_eq!(buf, expected);
+            assert_eq!(buf.as_bytes(), expected.as_bytes());
             buf.clear();
         }
         assert!(recv.buf.is_empty());

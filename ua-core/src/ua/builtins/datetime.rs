@@ -1,4 +1,3 @@
-use bytes::{Buf, BufMut};
 
 use crate::encoding::binary;
 use crate::ua;
@@ -19,18 +18,18 @@ impl binary::Encode for DateTime {
         8
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
-        buf.put_i64_le(self.0);
+    fn encode(&self, buf: &mut binary::Buffer) {
+        buf.put_i64(self.0);
     }
 }
 
 impl binary::Decode for DateTime {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         binary::check_remaining(buf, 8)?;
-        Ok(DateTime::from_timestamp(buf.get_i64_le()))
+        Ok(DateTime::from_timestamp(buf.get_i64()))
     }
 }
 

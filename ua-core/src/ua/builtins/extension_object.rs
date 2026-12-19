@@ -26,7 +26,7 @@ impl binary::Encode for Header {
         self.type_id.encoded_len() + 1 + lenlen
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         self.type_id.encode(buf);
         (self.encoding as u8).encode(buf);
         if let Some(length) = self.length {
@@ -37,7 +37,7 @@ impl binary::Encode for Header {
 
 impl binary::Decode for Header {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         let type_id = ua::NodeId::decode(buf, ctx)?;
@@ -94,7 +94,7 @@ where
         header.encoded_len() + body_len.unwrap_or(0) as u32
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         let body_len = self.body.as_ref().map(|b| b.encoded_len() as i32);
         let header = Header {
             type_id: self.type_id.clone(),
@@ -114,7 +114,7 @@ where
 
 impl binary::Decode for ExtensionObject<Box<dyn encoding::Value>> {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         let header = Header::decode(buf, ctx)?;

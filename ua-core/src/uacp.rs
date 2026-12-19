@@ -1,6 +1,5 @@
 //! This module contains the implementation of UA Connection Protocol (UACP)
 use binary::{Decode, Encode};
-use bytes::{Buf, BufMut};
 use ua_macros::{DecodeBinary, EncodeBinary};
 
 use crate::encoding::binary;
@@ -18,7 +17,7 @@ pub trait Msg: binary::Encode + std::fmt::Debug {
     fn msg_encoded_len(&self) -> u32 {
         8 + self.encoded_len()
     }
-    fn msg_encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn msg_encode(&self, buf: &mut binary::Buffer) {
         let header = Header {
             msg_type: self.msg_type(),
             length: self.msg_encoded_len(),
@@ -28,7 +27,7 @@ pub trait Msg: binary::Encode + std::fmt::Debug {
     }
 
     fn msg_decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode>
     where
@@ -45,7 +44,7 @@ impl<T: StaticMsg> Msg for T {
     }
 
     fn msg_decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         let header = Header::decode(buf, ctx)?;
@@ -68,26 +67,26 @@ impl binary::Encode for Header {
         8
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         match self.msg_type {
-            MsgType::Hello => buf.put_slice(b"HELF"),
-            MsgType::Acknowledge => buf.put_slice(b"ACKF"),
-            MsgType::Error => buf.put_slice(b"ERRF"),
+            MsgType::Hello => buf.put_bytes(b"HELF"),
+            MsgType::Acknowledge => buf.put_bytes(b"ACKF"),
+            MsgType::Error => buf.put_bytes(b"ERRF"),
         }
-        buf.put_u32_le(self.length);
+        buf.put_u32(self.length);
     }
 }
 
 impl binary::Decode for Header {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         binary::check_remaining(buf, 8)?;
         let mut typ: [u8; 3] = [0u8; 3];
-        buf.copy_to_slice(&mut typ);
+        buf.get_bytes(&mut typ);
         let _reserved = buf.get_u8();
-        let length = buf.get_u32_le();
+        let length = buf.get_u32();
 
         let msg_type = match &typ {
             b"HEL" => MsgType::Hello,
@@ -192,7 +191,7 @@ impl binary::Encode for AnyMsg {
         }
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         match self {
             AnyMsg::Hello(m) => m.encode(buf),
             AnyMsg::Acknowledge(m) => m.encode(buf),
@@ -211,7 +210,7 @@ impl Msg for AnyMsg {
     }
 
     fn msg_decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode>
     where
@@ -257,16 +256,14 @@ pub fn msg_type(chunk: &[u8]) -> Option<MsgType> {
 #[cfg(test)]
 mod tests {
     use super::{Acknowledge, Error, Hello, Msg};
-    use crate::encoding::binary::{Decode, Encode};
+    use crate::encoding::binary::{Buffer, Decode, Encode};
     use crate::ua;
 
     fn assert_roundtrip<T>(value: &T)
     where
         T: Encode + Decode + PartialEq + std::fmt::Debug,
     {
-        use crate::encoding::binary::BytesMut;
-
-        let mut encoded = BytesMut::with_capacity(value.encoded_len() as usize);
+        let mut encoded = Buffer::with_size(value.encoded_len() as usize);
         value.encode(&mut encoded);
 
         let mut buf = encoded.clone();
@@ -275,18 +272,16 @@ mod tests {
         assert!(buf.is_empty());
         assert_eq!(&decoded, value);
 
-        let mut reencoded = BytesMut::with_capacity(decoded.encoded_len() as usize);
+        let mut reencoded = Buffer::with_size(decoded.encoded_len() as usize);
         decoded.encode(&mut reencoded);
-        assert_eq!(reencoded, encoded);
+        assert_eq!(reencoded.readable(), encoded.readable());
     }
 
     fn assert_roundtrip_msg<T>(value: &T)
     where
         T: Msg + PartialEq + std::fmt::Debug,
     {
-        use crate::encoding::binary::BytesMut;
-
-        let mut encoded = BytesMut::with_capacity(value.msg_encoded_len() as usize);
+        let mut encoded = Buffer::with_size(value.msg_encoded_len() as usize);
         value.msg_encode(&mut encoded);
 
         let mut buf = encoded.clone();
@@ -295,15 +290,13 @@ mod tests {
         assert!(buf.is_empty());
         assert_eq!(&decoded, value);
 
-        let mut reencoded = BytesMut::with_capacity(decoded.msg_encoded_len() as usize);
+        let mut reencoded = Buffer::with_size(decoded.msg_encoded_len() as usize);
         decoded.msg_encode(&mut reencoded);
-        assert_eq!(reencoded, encoded);
+        assert_eq!(reencoded.readable(), encoded.readable());
     }
 
     #[test]
     fn hello_encodes_fields_in_declaration_order() {
-        use crate::encoding::binary::BytesMut;
-
         let hello = Hello {
             protocol_version: 1,
             receive_buffer_size: 2,
@@ -312,12 +305,12 @@ mod tests {
             max_chunk_count: 5,
             endpoint_url: "x".to_owned(),
         };
-        let mut buf = BytesMut::with_capacity(hello.encoded_len() as usize);
+        let mut buf = Buffer::with_size(hello.encoded_len() as usize);
 
         assert_eq!(hello.encoded_len(), 25);
         hello.encode(&mut buf);
         assert_eq!(
-            &buf[..],
+            buf.readable(),
             &[
                 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 1, 0, 0, 0, b'x',
             ]
@@ -326,8 +319,6 @@ mod tests {
 
     #[test]
     fn hello_msg_encodes_fields_in_declaration_order() {
-        use crate::encoding::binary::BytesMut;
-
         let hello = Hello {
             protocol_version: 1,
             receive_buffer_size: 2,
@@ -336,12 +327,12 @@ mod tests {
             max_chunk_count: 5,
             endpoint_url: "x".to_owned(),
         };
-        let mut buf = BytesMut::with_capacity(hello.msg_encoded_len() as usize);
+        let mut buf = Buffer::with_size(hello.msg_encoded_len() as usize);
 
         assert_eq!(hello.msg_encoded_len(), 33);
         hello.msg_encode(&mut buf);
         assert_eq!(
-            &buf[..],
+            buf.readable(),
             &[
                 b'H', b'E', b'L', b'F', 33, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0,
                 0, 5, 0, 0, 0, 1, 0, 0, 0, b'x',

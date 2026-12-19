@@ -153,9 +153,9 @@ where
         encode_fn: F,
     ) -> Result<(), ua::StatusCode>
     where
-        F: FnOnce(&mut bytes::BytesMut),
+        F: FnOnce(&mut binary::Buffer),
     {
-        let max_send_size = self.send.max_chunk_size();
+        let max_send_size = self.send.remote_buffer_size();
 
         let max_body_len = self
             .security_policy
@@ -174,15 +174,14 @@ where
         } else {
             // Message chunking logic
             let body_len = body_len as usize;
-            let mut buf = bytes::BytesMut::with_capacity(body_len);
-            encode_fn(&mut buf);
+            let mut msg_buf = binary::Buffer::with_size(body_len);
+            encode_fn(&mut msg_buf);
 
             let mut offset = 0;
-            while offset < buf.len() {
-                let chunk_size = max_body_len.min(buf.len() - offset);
-                let chunk = &buf[offset..offset + chunk_size];
+            while offset < msg_buf.len() {
+                let chunk_size = max_body_len.min(msg_buf.len() - offset);
 
-                let is_final = if offset + chunk_size == buf.len() {
+                let is_final = if offset + chunk_size == msg_buf.len() {
                     uasc::IsFinal::Final
                 } else {
                     uasc::IsFinal::Continue
@@ -193,7 +192,7 @@ where
                     is_final,
                     request_id,
                     chunk_size as u32,
-                    |buf| buf.extend_from_slice(chunk),
+                    |buf| msg_buf.transfer_bytes_to(buf, chunk_size),
                 )
                 .await?;
 
@@ -213,7 +212,7 @@ where
         encode_fn: F,
     ) -> Result<(), ua::StatusCode>
     where
-        F: FnOnce(&mut bytes::BytesMut),
+        F: FnOnce(&mut binary::Buffer),
     {
         let security_header = uasc::SymmetricSecurityHeader {
             token_id: self.token_id,
@@ -292,7 +291,7 @@ where
 
     pub async fn recv_open(
         &mut self,
-        buf: &mut bytes::BytesMut,
+        buf: &mut binary::Buffer,
         request_id: u32,
     ) -> Result<ua::OpenSecureChannelResponse, ua::StatusCode> {
         self.security_policy
@@ -336,7 +335,7 @@ where
 
     pub async fn recv_msg(
         &mut self,
-        buf: &mut bytes::BytesMut,
+        buf: &mut binary::Buffer,
     ) -> Result<RecvChunkInfo, ua::StatusCode> {
         self.security_policy
             .recv_msg_chunk(&mut self.recv, buf)
@@ -378,7 +377,7 @@ mod tests {
     use super::*;
 
     struct MockSendData {
-        chunks: Vec<bytes::BytesMut>,
+        chunks: Vec<binary::Buffer>,
     }
 
     impl MockSendData {
@@ -388,7 +387,7 @@ mod tests {
     }
 
     impl transport::SendData for MockSendData {
-        async fn send_data(&mut self, data: &bytes::BytesMut) -> Result<(), io::Error> {
+        async fn send_data(&mut self, data: &binary::Buffer) -> Result<(), io::Error> {
             self.chunks.push(data.clone());
             Ok(())
         }
@@ -420,7 +419,7 @@ mod tests {
         async fn send_msg_chunk<T: transport::SendData + Send>(
             &mut self,
             stream: &mut transport::SendChunk<T>,
-            buf: &bytes::BytesMut,
+            buf: &binary::Buffer,
         ) -> Result<(), ua::StatusCode> {
             stream
                 .send_chunk(buf)
@@ -432,14 +431,14 @@ mod tests {
         async fn recv_msg_chunk<T: transport::RecvData + Send>(
             &mut self,
             stream: &mut transport::RecvChunk<T>,
-            buf: &mut bytes::BytesMut,
+            buf: &mut binary::Buffer,
         ) -> Result<(), ua::StatusCode> {
             stream.recv_chunk(buf).await
         }
     }
 
     fn send_half() -> SendHalf<MockSecurityPolicy, MockSendData> {
-        let pool = Arc::new(BufferPool::new(65536, 10));
+        let pool = Arc::new(BufferPool::new(10, 65536));
         let send = SendChunk::new(MockSendData::new(), 65536);
         let policy = MockSecurityPolicy;
         SendHalf::new(send, pool, policy)
@@ -465,7 +464,7 @@ mod tests {
 
         let result = send_half
             .send_msg(1, body_len, |buf| {
-                buf.extend_from_slice(&vec![0xAB; 100]);
+                buf.put_bytes(&[0xAB; 100]);
             })
             .await;
 
@@ -484,7 +483,7 @@ mod tests {
 
         let result = send_half
             .send_msg(1, body_len, |buf| {
-                buf.extend_from_slice(&vec![0xCD; 120000]);
+                buf.put_bytes(&[0xCD; 120000]);
             })
             .await;
 
@@ -506,7 +505,7 @@ mod tests {
 
         let result1 = send_half
             .send_msg(1, 100000, |buf| {
-                buf.extend_from_slice(&vec![0xFF; 100000]);
+                buf.put_bytes(&[0xFF; 100000]);
             })
             .await;
 
@@ -516,7 +515,7 @@ mod tests {
 
         let result2 = send_half
             .send_msg(2, 100, |buf| {
-                buf.extend_from_slice(&vec![0x00; 100]);
+                buf.put_bytes(&[0x00; 100]);
             })
             .await;
 
@@ -535,7 +534,7 @@ mod tests {
 
         let result = send_half
             .send_msg(1, body_len, |buf| {
-                buf.extend_from_slice(&vec![0x55; 2048]);
+                buf.put_bytes(&[0x55; 2048]);
             })
             .await;
 
@@ -573,7 +572,7 @@ mod tests {
             let seq_before = send_half.sequence_number;
             let result = send_half
                 .send_msg(i, 50, |buf| {
-                    buf.extend_from_slice(&vec![i as u8; 50]);
+                    buf.put_bytes(&[i as u8; 50]);
                 })
                 .await;
 
@@ -597,7 +596,7 @@ mod tests {
 
         let result = send_half
             .send_msg(1, 200000, |buf| {
-                buf.extend_from_slice(&test_data);
+                buf.put_bytes(&test_data);
             })
             .await;
 

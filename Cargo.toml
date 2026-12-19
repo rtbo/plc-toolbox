@@ -28,7 +28,6 @@ ua-macros = { path = "ua-macros" }
 ua-nsc = { path = "ua-nsc" }
 
 anyhow = "1.0.104"
-bytes = "1.12.1"
 chrono = "0.4.45"
 clap = { version = "4.6.7", features = ["derive"] }
 log = "0.4"

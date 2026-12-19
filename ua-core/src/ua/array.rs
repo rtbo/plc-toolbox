@@ -1,5 +1,3 @@
-use bytes::{Buf, BufMut};
-
 use crate::encoding::binary;
 use crate::ua;
 
@@ -11,8 +9,8 @@ where
         4 + T::slice_encoded_len(self) // length prefix + body
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
-        buf.put_i32_le(self.len() as i32);
+    fn encode(&self, buf: &mut binary::Buffer) {
+        buf.put_i32(self.len() as i32);
         T::encode_slice(self, buf);
     }
 }
@@ -28,13 +26,13 @@ where
         }
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         match self {
             Some(s) => {
                 s.encode(buf);
             }
             None => {
-                buf.put_i32_le(-1);
+                buf.put_i32(-1);
             }
         }
     }
@@ -48,7 +46,7 @@ where
         self.as_slice().encoded_len()
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         self.as_slice().encode(buf);
     }
 }
@@ -64,13 +62,13 @@ where
         }
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         match self {
             Some(s) => {
                 s.encode(buf);
             }
             None => {
-                buf.put_i32_le(-1);
+                buf.put_i32(-1);
             }
         }
     }
@@ -81,11 +79,11 @@ where
     T: binary::Decode,
 {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         binary::check_remaining(buf, 4)?;
-        let len = buf.get_i32_le();
+        let len = buf.get_i32();
         if len == -1 {
             return Ok(Vec::new());
         }
@@ -101,11 +99,11 @@ where
     T: binary::Decode,
 {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         binary::check_remaining(buf, 4)?;
-        let len = buf.get_i32_le();
+        let len = buf.get_i32();
         if len == -1 {
             return Ok(None);
         }

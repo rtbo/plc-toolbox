@@ -65,7 +65,7 @@ pub fn expand_struct(
     let expanded = quote! {
         #[automatically_derived]
         impl #impl_generics ::ua_core::encoding::binary::Decode for #name #ty_generics #where_clause {
-            fn decode(buf: &mut ::ua_core::encoding::binary::DecodeBuf, ctx: &::ua_core::encoding::binary::DecodingCtx) -> Result<Self, ::ua_core::ua::StatusCode> {
+            fn decode(buf: &mut ::ua_core::encoding::binary::Buffer, ctx: &::ua_core::encoding::binary::DecodingCtx) -> Result<Self, ::ua_core::ua::StatusCode> {
                 Ok(Self {
                     #(#decode_fields),*
                 })
@@ -123,7 +123,7 @@ fn expand_enum(
 
         #[automatically_derived]
         impl #impl_generics ::ua_core::encoding::binary::Decode for #name #ty_generics #where_clause {
-            fn decode(buf: &mut ::ua_core::encoding::binary::DecodeBuf,
+            fn decode(buf: &mut ::ua_core::encoding::binary::Buffer,
                 ctx: &::ua_core::encoding::binary::DecodingCtx,
             ) -> Result<Self, ::ua_core::ua::StatusCode> {
                 let value = <#repr_type as ::ua_core::encoding::binary::Decode>::decode(buf, ctx)?;

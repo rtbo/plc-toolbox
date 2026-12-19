@@ -1,5 +1,3 @@
-use bytes::{Buf, BufMut};
-
 use crate::encoding::binary;
 
 include!(concat!(env!("OUT_DIR"), "/status_code.rs"));
@@ -48,18 +46,18 @@ impl binary::Encode for StatusCode {
         4
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
-        buf.put_u32_le(*self as u32)
+    fn encode(&self, buf: &mut binary::Buffer) {
+        buf.put_u32(*self as u32)
     }
 }
 
 impl binary::Decode for StatusCode {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
     ) -> Result<Self, StatusCode> {
         binary::check_remaining(buf, 4)?;
-        let code = buf.get_u32_le();
+        let code = buf.get_u32();
         Self::try_from(code).map_err(|_| StatusCode::BadDecodingError)
     }
 }

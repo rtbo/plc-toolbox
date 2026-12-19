@@ -1,5 +1,3 @@
-use bytes::{Buf, BufMut};
-
 use crate::encoding::binary::{self, Encode};
 use crate::{encoding, ua};
 
@@ -71,7 +69,7 @@ impl binary::Encode for Variant {
         }
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         match self {
             Variant::Null => {
                 0u8.encode(buf);
@@ -132,7 +130,7 @@ impl binary::Encode for Variant {
 
 impl binary::Decode for Variant {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         let encoded_mask = buf.get_u8();
@@ -301,7 +299,7 @@ where
     }
 }
 
-fn encode_value<T>(builtin_typeid: u8, value: &Value<T>, buf: &mut binary::EncodeBuf<'_>)
+fn encode_value<T>(builtin_typeid: u8, value: &Value<T>, buf: &mut binary::Buffer)
 where
     T: binary::Encode,
 {
@@ -328,7 +326,7 @@ where
 fn decode_value<T: binary::Decode>(
     is_array: bool,
     has_multidim: bool,
-    buf: &mut binary::DecodeBuf,
+    buf: &mut binary::Buffer,
     ctx: &binary::DecodingCtx,
 ) -> Result<Value<T>, ua::StatusCode> {
     match (is_array, has_multidim) {

@@ -1,4 +1,3 @@
-use bytes::{Buf, BufMut};
 
 use crate::encoding::binary;
 use crate::ua;
@@ -12,8 +11,8 @@ impl binary::Encode for Int64 {
         8
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
-        buf.put_i64_le(*self)
+    fn encode(&self, buf: &mut binary::Buffer) {
+        buf.put_i64(*self)
     }
 }
 
@@ -21,11 +20,11 @@ impl binary::Decode for Int64 {
     binary::repr_decode_methods!();
 
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         binary::check_remaining(buf, 8)?;
-        let val = buf.get_i64_le();
+        let val = buf.get_i64();
         Ok(val)
     }
 }

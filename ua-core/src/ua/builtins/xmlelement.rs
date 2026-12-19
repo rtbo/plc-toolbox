@@ -9,14 +9,14 @@ impl binary::Encode for XmlElement {
         self.0.encoded_len()
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         self.0.encode(buf)
     }
 }
 
 impl binary::Decode for XmlElement {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         let s = String::decode(buf, ctx)?;

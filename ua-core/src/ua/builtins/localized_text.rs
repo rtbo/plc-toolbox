@@ -1,4 +1,3 @@
-use bytes::{Buf, BufMut};
 
 use crate::encoding::binary;
 use crate::ua;
@@ -22,7 +21,7 @@ impl binary::Encode for LocalizedText {
         len
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         let mut flags = 0x02;
         if self.locale.is_some() {
             flags |= 0x01;
@@ -37,7 +36,7 @@ impl binary::Encode for LocalizedText {
 
 impl binary::Decode for LocalizedText {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         binary::check_remaining(buf, 1)?;

@@ -1,3 +1,4 @@
+use crate::encoding::binary;
 use crate::uasc::{self, AsymmetricSecurityHeader, SymmetricSecurityHeader};
 use crate::{transport, ua};
 
@@ -11,13 +12,13 @@ pub trait SecurityPolicy: Sized {
     fn send_msg_chunk<T: transport::SendData + Send>(
         &mut self,
         stream: &mut transport::SendChunk<T>,
-        buf: &bytes::BytesMut,
+        buf: &binary::Buffer,
     ) -> impl Future<Output = Result<(), ua::StatusCode>> + Send;
 
     fn recv_msg_chunk<T: transport::RecvData + Send>(
         &mut self,
         stream: &mut transport::RecvChunk<T>,
-        buf: &mut bytes::BytesMut,
+        buf: &mut binary::Buffer,
     ) -> impl Future<Output = Result<(), ua::StatusCode>> + Send;
 }
 
@@ -47,7 +48,7 @@ impl SecurityPolicy for SecurityPolicyNone {
     async fn send_msg_chunk<T: transport::SendData + Send>(
         &mut self,
         stream: &mut transport::SendChunk<T>,
-        buf: &bytes::BytesMut,
+        buf: &binary::Buffer,
     ) -> Result<(), ua::StatusCode> {
         stream
             .send_chunk(buf)
@@ -59,7 +60,7 @@ impl SecurityPolicy for SecurityPolicyNone {
     async fn recv_msg_chunk<T: transport::RecvData + Send>(
         &mut self,
         stream: &mut transport::RecvChunk<T>,
-        buf: &mut bytes::BytesMut,
+        buf: &mut binary::Buffer,
     ) -> Result<(), ua::StatusCode> {
         stream.recv_chunk(buf).await
     }
@@ -89,7 +90,7 @@ impl SecurityPolicy for AnySecurityPolicy {
     async fn send_msg_chunk<T: transport::SendData + Send>(
         &mut self,
         stream: &mut transport::SendChunk<T>,
-        buf: &bytes::BytesMut,
+        buf: &binary::Buffer,
     ) -> Result<(), ua::StatusCode> {
         match self {
             AnySecurityPolicy::None(policy) => policy.send_msg_chunk(stream, buf).await,
@@ -99,7 +100,7 @@ impl SecurityPolicy for AnySecurityPolicy {
     async fn recv_msg_chunk<T: transport::RecvData + Send>(
         &mut self,
         stream: &mut transport::RecvChunk<T>,
-        buf: &mut bytes::BytesMut,
+        buf: &mut binary::Buffer,
     ) -> Result<(), ua::StatusCode> {
         match self {
             AnySecurityPolicy::None(policy) => policy.recv_msg_chunk(stream, buf).await,

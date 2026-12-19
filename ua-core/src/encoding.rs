@@ -102,7 +102,7 @@ impl binary::Encode for Box<dyn Value> {
         (**self).encoded_len()
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         (**self).encode(buf)
     }
 }

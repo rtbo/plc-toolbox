@@ -1,7 +1,5 @@
 use std::fmt;
 
-use bytes::{Buf, BufMut};
-
 use crate::encoding::binary;
 use crate::ua;
 
@@ -113,25 +111,25 @@ impl binary::Encode for Guid {
         16
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
-        buf.put_u32_le(self.data1);
-        buf.put_u16_le(self.data2);
-        buf.put_u16_le(self.data3);
-        buf.put_slice(&self.data4);
+    fn encode(&self, buf: &mut binary::Buffer) {
+        buf.put_u32(self.data1);
+        buf.put_u16(self.data2);
+        buf.put_u16(self.data3);
+        buf.put_bytes(&self.data4);
     }
 }
 
 impl binary::Decode for Guid {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         binary::check_remaining(buf, 16)?;
-        let data1 = buf.get_u32_le();
-        let data2 = buf.get_u16_le();
-        let data3 = buf.get_u16_le();
+        let data1 = buf.get_u32();
+        let data2 = buf.get_u16();
+        let data3 = buf.get_u16();
         let mut data4 = [0u8; 8];
-        buf.copy_to_slice(&mut data4);
+        buf.get_bytes(&mut data4);
         Ok(Guid {
             data1,
             data2,

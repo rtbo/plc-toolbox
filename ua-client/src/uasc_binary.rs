@@ -22,7 +22,7 @@ impl config::Buffer {
         recv: &mut RecvChunk<R>,
         decoding_ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
-        let mut buf = bytes::BytesMut::with_capacity(8192);
+        let mut buf = binary::Buffer::with_size(8192);
 
         let hello = uacp::Hello {
             protocol_version: 0,
@@ -74,7 +74,7 @@ pub struct Client<P, S, R> {
 
 #[derive(Debug, PartialEq)]
 pub struct RecvResponse {
-    buf: bytes::BytesMut,
+    buf: binary::Buffer,
     multi_chunks: bool,
     is_ok: bool,
 }
@@ -111,8 +111,8 @@ where
             )
             .await?;
 
-        send.adjust_max_chunk_size(negotiated_buffer_config.send_size);
-        recv.adjust_max_chunk_size(negotiated_buffer_config.recv_size);
+        send.adjust_remote_buffer_size(negotiated_buffer_config.send_size);
+        recv.adjust_buffer_size(negotiated_buffer_config.recv_size);
 
         let (send_pool, recv_pool) = if negotiated_buffer_config.send_size == negotiated_buffer_config.recv_size {
             let pool = Arc::new(BufferPool::new(10, negotiated_buffer_config.send_size));
@@ -320,7 +320,7 @@ where
 {
     let mut response_cache: SmallMap<u32, Result<RecvResponse, ua::StatusCode>> =
         SmallMap::with_capacity(8);
-    let mut partial_responses: SmallMap<u32, bytes::BytesMut> = SmallMap::with_capacity(2);
+    let mut partial_responses: SmallMap<u32, binary::Buffer> = SmallMap::with_capacity(2);
     let mut pending_requests: SmallMap<u32, oneshot::Sender<Result<RecvResponse, ua::StatusCode>>> =
         SmallMap::with_capacity(8);
 
@@ -360,8 +360,8 @@ where
         match recv_res {
             Ok(info) if info.is_final == uasc::IsFinal::Abort => {
                 if let Some(partial) = partial_responses.remove(&info.request_id) {
-                    if partial.capacity() == recv_pool.buf_capacity() {
-                        recv_pool.release(partial).await;
+                    if partial.len() == recv_pool.buffer_size() {
+                        recv_pool.release(partial.into()).await;
                     }
                 }
                 let resp = RecvResponse {
@@ -377,7 +377,8 @@ where
             }
             Ok(info) if info.is_final == uasc::IsFinal::Continue => {
                 if let Some(partial) = partial_responses.get_mut(&info.request_id) {
-                    partial.extend_from_slice(&buf);
+                    partial.reserve(buf.len());
+                    buf.drain_bytes_to(partial);
                     recv_pool.release(buf).await;
                 } else {
                     partial_responses.insert(info.request_id, buf);
@@ -387,7 +388,8 @@ where
                 debug_assert!(info.is_final == uasc::IsFinal::Final);
                 let multi_chunks =
                     if let Some(mut partial) = partial_responses.remove(&info.request_id) {
-                        partial.extend_from_slice(&buf);
+                        partial.reserve(buf.readable_len());
+                        buf.drain_bytes_to(&mut partial);
                         recv_pool.release(buf).await;
                         buf = partial;
                         true
@@ -434,19 +436,19 @@ mod tests {
     use super::*;
 
     struct ControlledRecv {
-        data: mpsc::UnboundedReceiver<bytes::BytesMut>,
+        data: mpsc::UnboundedReceiver<binary::Buffer>,
         consumed: mpsc::UnboundedSender<()>,
     }
 
     impl RecvData for ControlledRecv {
         async fn recv_data(
             &mut self,
-            buf: &mut bytes::BytesMut,
+            buf: &mut binary::Buffer,
         ) -> Result<usize, tokio::io::Error> {
             match self.data.recv().await {
                 Some(data) => {
                     let len = data.len();
-                    buf.extend_from_slice(&data);
+                    buf.put_bytes(data.readable());
                     self.consumed.send(()).unwrap();
                     Ok(len)
                 }
@@ -458,26 +460,24 @@ mod tests {
     struct NeverSend;
 
     impl transport::SendData for NeverSend {
-        async fn send_data(&mut self, _data: &bytes::BytesMut) -> Result<(), tokio::io::Error> {
+        async fn send_data(&mut self, _data: &binary::Buffer) -> Result<(), tokio::io::Error> {
             panic!("request was sent after receive failure");
         }
     }
 
     struct FailWithQueuedRequests {
         commands: mpsc::UnboundedSender<RecvCommand>,
-        first_response: Option<bytes::BytesMut>,
+        first_response: Option<binary::Buffer>,
         responses: Vec<(u32, oneshot::Sender<Result<RecvResponse, ua::StatusCode>>)>,
     }
 
     impl RecvData for FailWithQueuedRequests {
         async fn recv_data(
             &mut self,
-            buf: &mut bytes::BytesMut,
+            buf: &mut binary::Buffer,
         ) -> Result<usize, tokio::io::Error> {
-            if let Some(data) = self.first_response.take() {
-                let len = data.len();
-                buf.extend_from_slice(&data);
-                return Ok(len);
+            if let Some(mut data) = self.first_response.take() {
+                return Ok(data.drain_bytes_to(buf));
             }
             for (id, tx) in self.responses.drain(..) {
                 self.commands
@@ -488,7 +488,7 @@ mod tests {
         }
     }
 
-    fn response(request_id: u32, sequence_number: u32, body: &[u8]) -> bytes::BytesMut {
+    fn response(request_id: u32, sequence_number: u32, body: &[u8]) -> binary::Buffer {
         response_chunk(request_id, sequence_number, uasc::IsFinal::Final, body)
     }
 
@@ -497,9 +497,8 @@ mod tests {
         sequence_number: u32,
         is_final: uasc::IsFinal,
         body: &[u8],
-    ) -> bytes::BytesMut {
-        let mut buf = bytes::BytesMut::new();
-        uasc::Header {
+    ) -> binary::Buffer {
+        let header = uasc::Header {
             msg_type: uasc::MsgType::Msg,
             is_final,
             msg_size: uasc::Header::LEN
@@ -507,15 +506,18 @@ mod tests {
                 + uasc::SequenceHeader::LEN
                 + body.len() as u32,
             secure_channel_id: 0,
-        }
-        .encode(&mut buf);
+        };
+
+        let mut buf = binary::Buffer::with_size(header.msg_size as usize);
+
+        header.encode(&mut buf);
         uasc::SymmetricSecurityHeader { token_id: 0 }.encode(&mut buf);
         uasc::SequenceHeader {
             sequence_number,
             request_id,
         }
         .encode(&mut buf);
-        buf.extend_from_slice(body);
+        buf.put_bytes(body);
         buf
     }
 
@@ -526,14 +528,14 @@ mod tests {
             let (consumed_tx, _consumed_rx) = mpsc::unbounded_channel();
             let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
             let (error_tx, _error_rx) = watch::channel(None);
-            let pool = Arc::new(BufferPool::new(2, 128));
+            let pool = Arc::new(BufferPool::new(2, 256));
             let recv = secure_channel::RecvHalf::new(
                 RecvChunk::new(
                     ControlledRecv {
                         data: data_rx,
                         consumed: consumed_tx,
                     },
-                    128,
+                    256,
                 ),
                 pool.clone(),
                 SecurityPolicyNone,
@@ -549,11 +551,11 @@ mod tests {
                 .unwrap();
 
             let mut chunks = response_chunk(1, 1, uasc::IsFinal::Continue, b"first ");
-            chunks.extend_from_slice(&response_chunk(2, 2, uasc::IsFinal::Continue, b"other "));
-            chunks.extend_from_slice(&response_chunk(1, 3, uasc::IsFinal::Continue, b"middle "));
-            chunks.extend_from_slice(&response(3, 4, b"barrier"));
+            chunks.concat(&response_chunk(2, 2, uasc::IsFinal::Continue, b"other "));
+            chunks.concat(&response_chunk(1, 3, uasc::IsFinal::Continue, b"middle "));
+            chunks.concat(&response(3, 4, b"barrier"));
             data_tx.send(chunks).unwrap();
-            assert_eq!(&barrier_rx.await.unwrap().unwrap().buf[..], b"barrier");
+            assert_eq!(&barrier_rx.await.unwrap().unwrap().buf.readable(), b"barrier");
             assert!(matches!(
                 first_rx.try_recv(),
                 Err(oneshot::error::TryRecvError::Empty)
@@ -564,29 +566,29 @@ mod tests {
             ));
 
             let mut chunks = response(2, 5, b"end");
-            chunks.extend_from_slice(&response(1, 6, b"end"));
+            chunks.concat(&response(1, 6, b"end"));
             data_tx.send(chunks).unwrap();
             let first = first_rx.await.unwrap().unwrap();
             let second = second_rx.await.unwrap().unwrap();
             assert!(first.is_ok);
-            assert_eq!(&first.buf[..], b"first middle end");
+            assert_eq!(first.buf.readable(), b"first middle end");
             assert!(second.is_ok);
-            assert_eq!(&second.buf[..], b"other end");
+            assert_eq!(second.buf.readable(), b"other end");
 
             let (barrier_tx, barrier_rx) = oneshot::channel();
             cmd_tx
                 .send(RecvCommand::GetResponse(3, barrier_tx))
                 .unwrap();
             let mut chunks = response_chunk(4, 7, uasc::IsFinal::Continue, b"cached ");
-            chunks.extend_from_slice(&response(4, 8, b"response"));
-            chunks.extend_from_slice(&response(3, 9, b"barrier"));
+            chunks.concat(&response(4, 8, b"response"));
+            chunks.concat(&response(3, 9, b"barrier"));
             data_tx.send(chunks).unwrap();
             barrier_rx.await.unwrap().unwrap();
             let (tx, rx) = oneshot::channel();
             cmd_tx.send(RecvCommand::GetResponse(4, tx)).unwrap();
             let cached = rx.await.unwrap().unwrap();
             assert!(cached.is_ok);
-            assert_eq!(&cached.buf[..], b"cached response");
+            assert_eq!(cached.buf.readable(), b"cached response");
 
             drop(cmd_tx);
             task.await.unwrap();
@@ -602,14 +604,14 @@ mod tests {
             let (consumed_tx, _consumed_rx) = mpsc::unbounded_channel();
             let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
             let (error_tx, _error_rx) = watch::channel(None);
-            let pool = Arc::new(BufferPool::new(2, 128));
+            let pool = Arc::new(BufferPool::new(2, 256));
             let recv = secure_channel::RecvHalf::new(
                 RecvChunk::new(
                     ControlledRecv {
                         data: data_rx,
                         consumed: consumed_tx,
                     },
-                    128,
+                    256,
                 ),
                 pool.clone(),
                 SecurityPolicyNone,
@@ -620,8 +622,7 @@ mod tests {
                 error_code: ua::StatusCode::BadInternalError,
                 reason: Some("aborted".to_owned()),
             };
-            let mut error_body = bytes::BytesMut::new();
-            error.encode(&mut error_body);
+            let error_body = error.to_buffer();
 
             let (other_tx, other_rx) = oneshot::channel();
             let (barrier_tx, barrier_rx) = oneshot::channel();
@@ -630,21 +631,21 @@ mod tests {
                 .send(RecvCommand::GetResponse(3, barrier_tx))
                 .unwrap();
             let mut chunks = response_chunk(1, 1, uasc::IsFinal::Continue, b"discard ");
-            chunks.extend_from_slice(&response_chunk(2, 2, uasc::IsFinal::Continue, b"keep "));
-            chunks.extend_from_slice(&response_chunk(1, 3, uasc::IsFinal::Continue, b"this"));
-            chunks.extend_from_slice(&response_chunk(1, 4, uasc::IsFinal::Abort, &error_body));
-            chunks.extend_from_slice(&response_chunk(4, 5, uasc::IsFinal::Abort, &error_body));
-            chunks.extend_from_slice(&response(2, 6, b"this"));
-            chunks.extend_from_slice(&response(3, 7, b"barrier"));
+            chunks.concat(&response_chunk(2, 2, uasc::IsFinal::Continue, b"keep "));
+            chunks.concat(&response_chunk(1, 3, uasc::IsFinal::Continue, b"this"));
+            chunks.concat(&response_chunk(1, 4, uasc::IsFinal::Abort, error_body.readable()));
+            chunks.concat(&response_chunk(4, 5, uasc::IsFinal::Abort, error_body.readable()));
+            chunks.concat(&response(2, 6, b"this"));
+            chunks.concat(&response(3, 7, b"barrier"));
             data_tx.send(chunks).unwrap();
-            assert_eq!(&barrier_rx.await.unwrap().unwrap().buf[..], b"barrier");
+            assert_eq!(barrier_rx.await.unwrap().unwrap().buf.readable(), b"barrier");
 
             for id in [1, 4] {
                 let (tx, rx) = oneshot::channel();
                 cmd_tx.send(RecvCommand::GetResponse(id, tx)).unwrap();
                 let mut aborted = rx.await.unwrap().unwrap();
                 assert!(!aborted.is_ok);
-                assert_eq!(&aborted.buf[..], &error_body[..]);
+                assert_eq!(aborted.buf.readable(), error_body.readable());
                 assert_eq!(
                     uasc::ErrorMsg::decode(&mut aborted.buf, &binary::DecodingCtx::new()).unwrap(),
                     error
@@ -653,14 +654,14 @@ mod tests {
             }
             let other = other_rx.await.unwrap().unwrap();
             assert!(other.is_ok);
-            assert_eq!(&other.buf[..], b"keep this");
+            assert_eq!(other.buf.readable(), b"keep this");
 
             let (tx, rx) = oneshot::channel();
             cmd_tx.send(RecvCommand::GetResponse(1, tx)).unwrap();
             data_tx.send(response(1, 8, b"fresh")).unwrap();
             let fresh = rx.await.unwrap().unwrap();
             assert!(fresh.is_ok);
-            assert_eq!(&fresh.buf[..], b"fresh");
+            assert_eq!(fresh.buf.readable(), b"fresh");
 
             let (pending_tx, pending_rx) = oneshot::channel();
             let (barrier_tx, barrier_rx) = oneshot::channel();
@@ -671,13 +672,13 @@ mod tests {
                 .send(RecvCommand::GetResponse(6, barrier_tx))
                 .unwrap();
             data_tx.send(response(6, 9, b"barrier")).unwrap();
-            assert_eq!(&barrier_rx.await.unwrap().unwrap().buf[..], b"barrier");
+            assert_eq!(barrier_rx.await.unwrap().unwrap().buf.readable(), b"barrier");
             let mut chunks = response_chunk(5, 10, uasc::IsFinal::Continue, b"discard");
-            chunks.extend_from_slice(&response_chunk(5, 11, uasc::IsFinal::Abort, &error_body));
+            chunks.concat(&response_chunk(5, 11, uasc::IsFinal::Abort, error_body.readable()));
             data_tx.send(chunks).unwrap();
             let mut aborted = pending_rx.await.unwrap().unwrap();
             assert!(!aborted.is_ok);
-            assert_eq!(&aborted.buf[..], &error_body[..]);
+            assert_eq!(aborted.buf.readable(), error_body.readable());
             assert_eq!(
                 uasc::ErrorMsg::decode(&mut aborted.buf, &binary::DecodingCtx::new()).unwrap(),
                 error
@@ -713,21 +714,23 @@ mod tests {
 
             data_tx.send(response(1, 1, b"first")).unwrap();
             consumed_rx.recv().await.unwrap();
-            let mut second = response(2, 2, b"second");
-            data_tx.send(second.split_to(10)).unwrap();
+            let second = response(2, 2, b"second");
+            let (second_left, second_right) = second.readable().split_at(10);
+
+            data_tx.send(second_left.into()).unwrap();
             consumed_rx.recv().await.unwrap();
 
             let (first_tx, first_rx) = oneshot::channel();
             cmd_tx.send(RecvCommand::GetResponse(1, first_tx)).unwrap();
             let resp = first_rx.await.unwrap().unwrap();
-            assert_eq!(&resp.buf[..], b"first");
+            assert_eq!(resp.buf.readable(), b"first");
             assert!(resp.is_ok);
 
             let (second_tx, second_rx) = oneshot::channel();
             cmd_tx.send(RecvCommand::GetResponse(2, second_tx)).unwrap();
-            data_tx.send(second).unwrap();
+            data_tx.send(second_right.into()).unwrap();
             let resp = second_rx.await.unwrap().unwrap();
-            assert_eq!(&resp.buf[..], b"second");
+            assert_eq!(resp.buf.readable(), b"second");
             assert!(resp.is_ok);
 
             drop(cmd_tx);
@@ -763,13 +766,14 @@ mod tests {
             cmd_tx.send(RecvCommand::GetResponse(2, second_tx)).unwrap();
 
             let mut messages = response(2, 1, b"second");
-            messages.extend_from_slice(&response(1, 2, b"first"));
+            messages.concat(&response(1, 2, b"first"));
             data_tx.send(messages).unwrap();
+
             let resp = first_rx.await.unwrap().unwrap();
-            assert_eq!(&resp.buf[..], b"first");
+            assert_eq!(resp.buf.readable(), b"first");
             assert!(resp.is_ok);
             let resp = second_rx.await.unwrap().unwrap();
-            assert_eq!(&resp.buf[..], b"second");
+            assert_eq!(resp.buf.readable(), b"second");
             assert!(resp.is_ok);
 
             drop(cmd_tx);
@@ -810,7 +814,7 @@ mod tests {
             cmd_tx.send(RecvCommand::GetResponse(1, first_tx)).unwrap();
 
             let resp = first_rx.await.unwrap().unwrap();
-            assert_eq!(&resp.buf[..], b"first");
+            assert_eq!(resp.buf.readable(), b"first");
             assert!(resp.is_ok);
 
             drop(data_tx);
@@ -851,7 +855,7 @@ mod tests {
 
         run_secure_channel_recv(recv, pool, cmd_rx, error_tx).await;
         let resp = response_rx1.await.unwrap().unwrap();
-        assert_eq!(&resp.buf[..], b"cached");
+        assert_eq!(resp.buf.readable(), b"cached");
         assert!(resp.is_ok);
         assert_eq!(
             response_rx2.await.unwrap(),
@@ -864,10 +868,10 @@ mod tests {
         let (error_tx, recv_error) = watch::channel(Some(ua::StatusCode::BadConnectionClosed));
         let pool = Arc::new(BufferPool::new(2, 128));
         let _config = Arc::new(crate::Config::default());
-        
+
         let (_data_tx, data_rx) = mpsc::unbounded_channel();
         let (_consumed_tx, _consumed_rx) = mpsc::unbounded_channel();
-        
+
         let recv = secure_channel::RecvHalf::new(
             RecvChunk::new(
                 ControlledRecv {
@@ -884,7 +888,7 @@ mod tests {
             pool.clone(),
             SecurityPolicyNone,
         );
-        
+
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let client = Client {
             conn: Mutex::new(Some(Conn {

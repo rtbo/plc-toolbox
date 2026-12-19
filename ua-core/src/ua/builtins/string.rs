@@ -8,7 +8,7 @@ impl binary::Encode for &str {
         self.as_bytes().encoded_len()
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         self.as_bytes().encode(buf)
     }
 }
@@ -18,7 +18,7 @@ impl binary::Encode for String {
         self.as_bytes().encoded_len()
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         self.as_bytes().encode(buf)
     }
 }
@@ -27,7 +27,7 @@ impl binary::Encode for Option<&str> {
     fn encoded_len(&self) -> u32 {
         self.map(|s| s.as_bytes()).encoded_len()
     }
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         self.map(|s| s.as_bytes()).encode(buf)
     }
 }
@@ -36,14 +36,14 @@ impl binary::Encode for Option<String> {
     fn encoded_len(&self) -> u32 {
         self.as_deref().encoded_len()
     }
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         self.as_deref().encode(buf)
     }
 }
 
 impl binary::Decode for String {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         let bytes: Vec<u8> = binary::Decode::decode(buf, ctx)?;
@@ -55,7 +55,7 @@ impl binary::Decode for String {
 
 impl binary::Decode for Option<String> {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         let bytes: Option<Vec<u8>> = binary::Decode::decode(buf, ctx)?;

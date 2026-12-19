@@ -1,7 +1,5 @@
 use std::fmt;
 
-use bytes::{Buf, BufMut};
-
 use crate::encoding::binary::{self, Decode, Encode};
 use crate::ua;
 
@@ -183,7 +181,7 @@ impl binary::Encode for NodeId {
         nodeid_encoded_len(self)
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         nodeid_encode(self, buf, 0);
     }
 }
@@ -193,14 +191,14 @@ impl binary::Encode for NodeIdRef<'_> {
         nodeidref_encoded_len(self)
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         nodeidref_encode(self, buf, 0);
     }
 }
 
 impl binary::Decode for NodeId {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         let (nodeid, _) = nodeid_decode(buf, ctx)?;
@@ -219,7 +217,7 @@ pub(super) fn nodeid_encoded_len(node_id: &NodeId) -> u32 {
     }
 }
 
-pub(super) fn nodeid_encode(node_id: &NodeId, buf: &mut binary::EncodeBuf<'_>, flags: u8) {
+pub(super) fn nodeid_encode(node_id: &NodeId, buf: &mut binary::Buffer, flags: u8) {
     match node_id {
         NodeId::Numeric(ns, i) if *ns == 0 && *i <= u8::MAX as u32 => {
             buf.put_u8(0x00 | flags);
@@ -228,33 +226,33 @@ pub(super) fn nodeid_encode(node_id: &NodeId, buf: &mut binary::EncodeBuf<'_>, f
         NodeId::Numeric(ns, i) if *ns <= u8::MAX as u16 && *i <= u16::MAX as u32 => {
             buf.put_u8(0x01 | flags);
             buf.put_u8(*ns as u8);
-            buf.put_u16_le(*i as u16);
+            buf.put_u16(*i as u16);
         }
         NodeId::Numeric(ns, i) => {
             buf.put_u8(0x02 | flags);
-            buf.put_u16_le(*ns);
-            buf.put_u32_le(*i);
+            buf.put_u16(*ns);
+            buf.put_u32(*i);
         }
         NodeId::String(namespace_index, identifier) => {
             buf.put_u8(0x03 | flags);
-            buf.put_u16_le(*namespace_index);
+            buf.put_u16(*namespace_index);
             identifier.encode(buf);
         }
         NodeId::Guid(namespace_index, identifier) => {
             buf.put_u8(0x04 | flags);
-            buf.put_u16_le(*namespace_index);
+            buf.put_u16(*namespace_index);
             identifier.encode(buf);
         }
         NodeId::Opaque(namespace_index, identifier) => {
             buf.put_u8(0x05 | flags);
-            buf.put_u16_le(*namespace_index);
+            buf.put_u16(*namespace_index);
             identifier.encode(buf);
         }
     }
 }
 
 pub(super) fn nodeid_decode(
-    buf: &mut crate::encoding::binary::DecodeBuf,
+    buf: &mut crate::encoding::binary::Buffer,
     ctx: &binary::DecodingCtx,
 ) -> Result<(NodeId, u8), ua::StatusCode> {
     binary::check_remaining(buf, 1)?;
@@ -271,30 +269,30 @@ pub(super) fn nodeid_decode(
         0x01 => {
             binary::check_remaining(buf, 3)?;
             let namespace_index = buf.get_u8() as u16;
-            let identifier = buf.get_u16_le() as u32;
+            let identifier = buf.get_u16() as u32;
             Ok((NodeId::Numeric(namespace_index, identifier), flags))
         }
         0x02 => {
             binary::check_remaining(buf, 6)?;
-            let namespace_index = buf.get_u16_le();
-            let identifier = buf.get_u32_le();
+            let namespace_index = buf.get_u16();
+            let identifier = buf.get_u32();
             Ok((NodeId::Numeric(namespace_index, identifier), flags))
         }
         0x03 => {
             binary::check_remaining(buf, 2)?;
-            let namespace_index = buf.get_u16_le();
+            let namespace_index = buf.get_u16();
             let identifier = String::decode(buf, ctx)?;
             Ok((NodeId::String(namespace_index, identifier), flags))
         }
         0x04 => {
             binary::check_remaining(buf, 2)?;
-            let namespace_index = buf.get_u16_le();
+            let namespace_index = buf.get_u16();
             let identifier = ua::Guid::decode(buf, ctx)?;
             Ok((NodeId::Guid(namespace_index, identifier), flags))
         }
         0x05 => {
             binary::check_remaining(buf, 2)?;
-            let namespace_index = buf.get_u16_le();
+            let namespace_index = buf.get_u16();
             let identifier = Vec::<u8>::decode(buf, ctx)?;
             Ok((NodeId::Opaque(namespace_index, identifier), flags))
         }
@@ -313,7 +311,7 @@ pub(super) fn nodeidref_encoded_len(node_id: &NodeIdRef) -> u32 {
     }
 }
 
-pub(super) fn nodeidref_encode(node_id: &NodeIdRef, buf: &mut binary::EncodeBuf<'_>, flags: u8) {
+pub(super) fn nodeidref_encode(node_id: &NodeIdRef, buf: &mut binary::Buffer, flags: u8) {
     match node_id {
         NodeIdRef::Numeric(ns, i) if *ns == 0 && *i <= u8::MAX as u32 => {
             buf.put_u8(0x00 | flags);
@@ -322,26 +320,26 @@ pub(super) fn nodeidref_encode(node_id: &NodeIdRef, buf: &mut binary::EncodeBuf<
         NodeIdRef::Numeric(ns, i) if *ns <= u8::MAX as u16 && *i <= u16::MAX as u32 => {
             buf.put_u8(0x01 | flags);
             buf.put_u8(*ns as u8);
-            buf.put_u16_le(*i as u16);
+            buf.put_u16(*i as u16);
         }
         NodeIdRef::Numeric(ns, i) => {
             buf.put_u8(0x02 | flags);
-            buf.put_u16_le(*ns);
-            buf.put_u32_le(*i);
+            buf.put_u16(*ns);
+            buf.put_u32(*i);
         }
         NodeIdRef::String(namespace_index, identifier) => {
             buf.put_u8(0x03 | flags);
-            buf.put_u16_le(*namespace_index);
+            buf.put_u16(*namespace_index);
             identifier.encode(buf);
         }
         NodeIdRef::Guid(namespace_index, identifier) => {
             buf.put_u8(0x04 | flags);
-            buf.put_u16_le(*namespace_index);
+            buf.put_u16(*namespace_index);
             identifier.encode(buf);
         }
         NodeIdRef::Opaque(namespace_index, identifier) => {
             buf.put_u8(0x05 | flags);
-            buf.put_u16_le(*namespace_index);
+            buf.put_u16(*namespace_index);
             identifier.encode(buf);
         }
     }
@@ -353,7 +351,7 @@ mod tests {
 
     #[test]
     fn rejects_truncated_nodeids() {
-        use crate::encoding::binary::{BytesMut, Decode, Encode};
+        use crate::encoding::binary::{self, Decode, Encode};
 
         let ids = [
             NodeId::Numeric(0, 42),
@@ -365,11 +363,10 @@ mod tests {
         ];
         let ctx = binary::DecodingCtx::default();
         for id in ids {
-            let mut buf = BytesMut::with_capacity(id.encoded_len() as usize);
+            let mut buf = binary::Buffer::with_size(id.encoded_len() as usize);
             id.encode(&mut buf);
-            for len in 0..buf.len() {
-                let mut truncated = buf.clone();
-                truncated.truncate(len);
+            for len in 0..buf.readable_len() {
+                let mut truncated = binary::Buffer::from(&buf.readable()[..len]);
                 assert!(
                     matches!(
                         NodeId::decode(&mut truncated, &ctx),

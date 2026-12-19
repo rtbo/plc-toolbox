@@ -1,4 +1,3 @@
-use bytes::{Buf, BufMut};
 
 use crate::encoding::binary;
 use crate::ua;
@@ -54,7 +53,7 @@ impl binary::Encode for DataValue {
         }
         len
     }
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         let mut flags = 0;
         if !self.value_is_default() {
             flags |= 0x01;
@@ -107,7 +106,7 @@ impl binary::Encode for DataValue {
 
 impl binary::Decode for DataValue {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         binary::check_remaining(buf, 1)?;

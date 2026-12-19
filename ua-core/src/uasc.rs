@@ -1,6 +1,5 @@
 //! OPC/UA Secure Conversation (UASC) implementation
 
-use bytes::{Buf, BufMut};
 use ua_macros::{DecodeBinary, EncodeBinary};
 
 use crate::encoding::binary;
@@ -38,29 +37,29 @@ impl binary::Encode for Header {
         12
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         match self.msg_type {
-            MsgType::Open => buf.put_slice(b"OPN"),
-            MsgType::Close => buf.put_slice(b"CLO"),
-            MsgType::Msg => buf.put_slice(b"MSG"),
+            MsgType::Open => buf.put_bytes(b"OPN"),
+            MsgType::Close => buf.put_bytes(b"CLO"),
+            MsgType::Msg => buf.put_bytes(b"MSG"),
         }
         buf.put_u8(self.is_final as u8);
-        buf.put_u32_le(self.msg_size);
-        buf.put_u32_le(self.secure_channel_id);
+        buf.put_u32(self.msg_size);
+        buf.put_u32(self.secure_channel_id);
     }
 }
 
 impl binary::Decode for Header {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         binary::check_remaining(buf, Self::LEN as usize)?;
         let mut typ: [u8; 3] = [0u8; 3];
-        buf.copy_to_slice(&mut typ);
+        buf.get_bytes(&mut typ);
         let is_final = buf.get_u8();
-        let length = buf.get_u32_le();
-        let secure_channel_id = buf.get_u32_le();
+        let length = buf.get_u32();
+        let secure_channel_id = buf.get_u32();
 
         let msg_type = match &typ {
             b"OPN" => MsgType::Open,

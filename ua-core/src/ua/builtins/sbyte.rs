@@ -1,5 +1,3 @@
-use bytes::{Buf, BufMut};
-
 use crate::encoding::binary;
 use crate::ua;
 
@@ -12,7 +10,7 @@ impl binary::Encode for SByte {
         1
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         buf.put_i8(*self)
     }
 }
@@ -21,7 +19,7 @@ impl binary::Decode for SByte {
     binary::repr_decode_methods!();
 
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         binary::check_remaining(buf, 1)?;

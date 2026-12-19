@@ -1,4 +1,3 @@
-use bytes::{Buf, BufMut};
 
 use crate::encoding::binary;
 use crate::ua;
@@ -12,8 +11,8 @@ impl binary::Encode for Float {
         4
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
-        buf.put_f32_le(*self)
+    fn encode(&self, buf: &mut binary::Buffer) {
+        buf.put_f32(*self)
     }
 }
 
@@ -21,11 +20,11 @@ impl binary::Decode for Float {
     binary::repr_decode_methods!();
 
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         binary::check_remaining(buf, 4)?;
-        let val = buf.get_f32_le();
+        let val = buf.get_f32();
         Ok(val)
     }
 }

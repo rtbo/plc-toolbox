@@ -437,12 +437,12 @@ where
             ?;
         self.cg.define_block(
             &format!(
-                "pub fn decode_binary_value(buf: &mut binary::DecodeBuf, binary_type_id: u32, ctx: &binary::DecodingCtx) -> Result<Option<Box<dyn {}::encoding::Value>>, ua::StatusCode> ",
+                "pub fn decode_binary_value(chunk: &mut binary::Buffer, binary_type_id: u32, ctx: &binary::DecodingCtx) -> Result<Option<Box<dyn {}::encoding::Value>>, ua::StatusCode> ",
                 core
             ),
             |cg| {
                 cg.write_line("BIN_DECODING_FNS.get(&binary_type_id)")?;
-                cg.write_line("    .and_then(|dfn| dfn(buf, binary_type_id, ctx).transpose())")?;
+                cg.write_line("    .and_then(|dfn| dfn(chunk, binary_type_id, ctx).transpose())")?;
                 cg.write_line("    .transpose()")
             },
         )?;

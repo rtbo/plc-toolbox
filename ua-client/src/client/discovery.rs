@@ -52,8 +52,7 @@ impl Client {
             return None;
         }
         let data = tokio::fs::read(path).await.ok()?;
-        let buf = binary::Bytes::from(data);
-        let mut buf = binary::BytesMut::from(buf);
+        let mut buf = binary::Buffer::from(data);
         let decode_ctx = Default::default();
         ua_core::encoding::binary::Decode::decode(&mut buf, &decode_ctx).ok()
     }
@@ -66,9 +65,8 @@ impl Client {
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
-        let mut buf = ua_core::encoding::binary::BytesMut::new();
-        endpoints.encode(&mut buf);
-        tokio::fs::write(path, buf.freeze()).await
+        let buf = endpoints.to_buffer();
+        tokio::fs::write(path, buf.readable()).await
     }
 }
 

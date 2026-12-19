@@ -145,7 +145,7 @@ impl binary::Encode for ExpandedNodeId {
         len
     }
 
-    fn encode(&self, buf: &mut binary::EncodeBuf<'_>) {
+    fn encode(&self, buf: &mut binary::Buffer) {
         let nodeid_ref = encoded_nodeid(self);
         let ns_uri = self.namespace_uri();
         let srv_idx = self.server_index();
@@ -171,7 +171,7 @@ impl binary::Encode for ExpandedNodeId {
 
 impl binary::Decode for ExpandedNodeId {
     fn decode(
-        buf: &mut crate::encoding::binary::DecodeBuf,
+        buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
     ) -> Result<Self, ua::StatusCode> {
         let (nodeid, flags) = nodeid_decode(buf, ctx)?;

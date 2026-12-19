@@ -1,11 +1,16 @@
-pub use bytes::{Buf, BufMut, Bytes, BytesMut};
+mod buffer;
 
-pub type EncodeBuf<'a> = BytesMut;
-pub type DecodeBuf<'a> = BytesMut;
+pub use buffer::Buffer;
 
 pub trait Encode {
     fn encoded_len(&self) -> u32;
-    fn encode(&self, buf: &mut EncodeBuf<'_>);
+    fn encode(&self, buf: &mut Buffer);
+
+    fn to_buffer(&self) -> Buffer {
+        let mut buf = Buffer::with_size(self.encoded_len() as usize);
+        self.encode(&mut buf);
+        buf
+    }
 
     /// Encoded length of a slice body (without the length prefix).
     /// Types implementing `ReprEncoded` override this with a constant-time computation.
@@ -18,7 +23,7 @@ pub trait Encode {
 
     /// Encodes a slice body (without the length prefix).
     /// Types implementing `ReprEncoded` override this with a raw byte copy.
-    fn encode_slice(items: &[Self], buf: &mut EncodeBuf<'_>)
+    fn encode_slice(items: &[Self], buf: &mut Buffer)
     where
         Self: Sized,
     {
@@ -63,7 +68,7 @@ impl DecodingCtx {
 }
 
 pub type DecodingFn = fn(
-    buf: &mut DecodeBuf,
+    buf: &mut Buffer,
     type_numeric_id: u32,
     ctx: &DecodingCtx,
 ) -> Result<Option<Box<dyn super::Value>>, ua::StatusCode>;
@@ -71,7 +76,7 @@ pub type DecodingFn = fn(
 /// Generic decoding function for the body of an extension object of type `T`.
 /// Can be registered in the `DecodingCtx` type table.
 pub fn decode_value<T>(
-    buf: &mut DecodeBuf,
+    buf: &mut Buffer,
     _type_numeric_id: u32,
     ctx: &DecodingCtx,
 ) -> Result<Option<Box<dyn super::Value>>, ua::StatusCode>
@@ -83,19 +88,19 @@ where
 }
 
 pub trait Decode: Sized {
-    fn decode(buf: &mut DecodeBuf, ctx: &DecodingCtx) -> Result<Self, ua::StatusCode>;
+    fn decode(buf: &mut Buffer, ctx: &DecodingCtx) -> Result<Self, ua::StatusCode>;
 
     /// Decodes `len` consecutive items (without the length prefix).
     /// Types implementing `ReprEncoded` override this with a raw byte copy.
     fn decode_vec(
-        buf: &mut DecodeBuf,
+        buf: &mut Buffer,
         len: usize,
         ctx: &DecodingCtx,
     ) -> Result<Vec<Self>, ua::StatusCode> {
         // Do not trust `len` for the allocation: it comes from the wire.
         // This assumes a one byte length size, which is often incorrect.
         // It is only a preflight check though.
-        if len > buf.remaining() {
+        if len > buf.readable_len() {
             return Err(ua::StatusCode::BadDecodingError);
         }
         let mut items = Vec::new();
@@ -120,7 +125,7 @@ pub trait Decode: Sized {
 pub(crate) unsafe trait ReprEncoded: Sized {}
 
 pub(crate) fn repr_decode_vec<T: ReprEncoded>(
-    buf: &mut DecodeBuf,
+    buf: &mut Buffer,
     len: usize,
 ) -> Result<Vec<T>, ua::StatusCode> {
     let bytes = len
@@ -134,7 +139,7 @@ pub(crate) fn repr_decode_vec<T: ReprEncoded>(
         std::ptr::write_bytes(items.as_mut_ptr(), 0, len);
         items.set_len(len);
         let dst = std::slice::from_raw_parts_mut(items.as_mut_ptr().cast::<u8>(), bytes);
-        buf.copy_to_slice(dst);
+        buf.get_bytes(dst);
     }
     Ok(items)
 }
@@ -154,18 +159,18 @@ macro_rules! repr_slice_methods {
         }
 
         #[cfg(target_endian = "little")]
-        fn encode_slice(items: &[Self], buf: &mut $crate::encoding::binary::EncodeBuf<'_>) {
-            buf.put_slice($crate::encoding::binary::repr_slice_bytes(items));
+        fn encode_slice(items: &[Self], buf: &mut $crate::encoding::binary::Buffer) {
+            buf.put_bytes($crate::encoding::binary::repr_slice_bytes(items));
         }
     };
 }
 pub(crate) use repr_slice_methods;
 
 pub(crate) fn check_remaining(
-    buf: &mut crate::encoding::binary::DecodeBuf,
+    buf: &mut Buffer,
     required: usize,
 ) -> Result<(), ua::StatusCode> {
-    if buf.remaining() < required {
+    if buf.readable().len() < required {
         return Err(ua::StatusCode::BadDecodingError);
     }
     Ok(())
@@ -177,7 +182,7 @@ macro_rules! repr_decode_methods {
     () => {
         #[cfg(target_endian = "little")]
         fn decode_vec(
-            buf: &mut crate::encoding::binary::DecodeBuf,
+            buf: &mut crate::encoding::binary::Buffer,
             len: usize,
             _ctx: &$crate::encoding::binary::DecodingCtx,
         ) -> Result<Vec<Self>, $crate::ua::StatusCode> {
@@ -210,7 +215,7 @@ mod tests {
     where
         T: Encode + Decode + PartialEq + std::fmt::Debug,
     {
-        let mut encoded = BytesMut::with_capacity(value.encoded_len() as usize);
+        let mut encoded = Buffer::with_size(value.encoded_len() as usize);
         value.encode(&mut encoded);
         assert!(encoded.is_empty() == false);
 
@@ -220,18 +225,18 @@ mod tests {
         assert!(buf.is_empty());
         assert_eq!(&decoded, value);
 
-        let mut reencoded = BytesMut::with_capacity(decoded.encoded_len() as usize);
+        let mut reencoded = Buffer::with_size(decoded.encoded_len() as usize);
         decoded.encode(&mut reencoded);
-        assert_eq!(reencoded, encoded);
+        assert_eq!(reencoded.readable(), encoded.readable());
     }
 
     #[test]
     fn repr_enums_encode_their_discriminants() {
         let small = SmallCode::Value;
         assert_eq!(small.encoded_len(), 1);
-        let mut buf = BytesMut::with_capacity(1);
+        let mut buf = Buffer::with_size(1);
         small.encode(&mut buf);
-        assert_eq!(&buf[..], &[0xab]);
+        assert_eq!(buf.readable(), &[0xab]);
         let mut decoded_buf = buf.clone();
         assert!(matches!(
             SmallCode::decode(&mut decoded_buf, &Default::default()),
@@ -240,9 +245,9 @@ mod tests {
 
         let medium = MediumCode::Value;
         assert_eq!(medium.encoded_len(), 2);
-        let mut buf = BytesMut::with_capacity(2);
+        let mut buf = Buffer::with_size(2);
         medium.encode(&mut buf);
-        assert_eq!(&buf[..], &[0xef, 0xcd]);
+        assert_eq!(buf.readable(), &[0xef, 0xcd]);
         let mut decoded_buf = buf.clone();
         assert!(matches!(
             MediumCode::decode(&mut decoded_buf, &Default::default()),
@@ -251,9 +256,9 @@ mod tests {
 
         let large = ua::StatusCode::BadTcpServerTooBusy;
         assert_eq!(large.encoded_len(), 4);
-        let mut buf = BytesMut::with_capacity(4);
+        let mut buf = Buffer::with_size(4);
         large.encode(&mut buf);
-        assert_eq!(&buf[..], &0x807d0000u32.to_le_bytes());
+        assert_eq!(buf.readable(), &0x807d0000u32.to_le_bytes());
     }
 
     #[test]
@@ -265,14 +270,14 @@ mod tests {
 
     #[test]
     fn repr_enum_decodes_through_try_from() {
-        let mut buf = BytesMut::from(&0x807d0000u32.to_le_bytes()[..]);
+        let mut buf = Buffer::from(&0x807d0000u32.to_le_bytes()[..]);
 
         assert!(matches!(
             ua::StatusCode::decode(&mut buf, &Default::default()),
             Ok(ua::StatusCode::BadTcpServerTooBusy)
         ));
 
-        let mut buf = BytesMut::from(&0x12345678u32.to_le_bytes()[..]);
+        let mut buf = Buffer::from(&0x12345678u32.to_le_bytes()[..]);
         assert!(matches!(
             ua::StatusCode::decode(&mut buf, &Default::default()),
             Err(ua::StatusCode::BadDecodingError)
