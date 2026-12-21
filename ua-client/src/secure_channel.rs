@@ -19,7 +19,7 @@ where
     R: transport::RecvData + Send,
 {
     let mut send_half = SendHalf::new(send, send_pool, security_policy.clone(), security_mode);
-    let mut recv_half = RecvHalf::new(recv, recv_pool.clone(), security_policy);
+    let mut recv_half = RecvHalf::new(recv, recv_pool.clone(), security_policy, security_mode);
 
     let msg = ua::OpenSecureChannelRequest {
         request_header: ua::RequestHeader {
@@ -34,7 +34,6 @@ where
     };
 
     send_half.send_open(msg, request_id).await?;
-    println!("Sent OpenSecureChannelRequest with request_id: {}", request_id);
 
     let rsp = recv_pool
         .with_buffer(async |recv_buf| recv_half.recv_open(recv_buf, request_id).await)
@@ -46,6 +45,17 @@ where
     recv_half.token_id = rsp.security_token.token_id;
 
     Ok((send_half, recv_half))
+}
+
+#[cfg(feature = "crypto")]
+fn certificate_thumbprint(cert: &[u8]) -> [u8; 20] {
+    let digest = ua_crypto::sha1_digest(cert);
+    digest.into()
+}
+
+#[cfg(not(feature = "crypto"))]
+fn certificate_thumbprint(cert: &[u8]) -> [u8; 20] {
+    [0u8; 20]
 }
 
 #[derive(Debug)]
@@ -85,10 +95,16 @@ where
         msg: ua::OpenSecureChannelRequest,
         request_id: u32,
     ) -> Result<(), ua::StatusCode> {
-        let security_header = self.security_policy.opn_security_header();
-
         let encoding_node_id = ua::OpenSecureChannelRequest::BINARY_ENCODING_NODE_ID;
         let body_len = encoding_node_id.encoded_len() + msg.encoded_len();
+
+        let security_header = uasc::AsymmetricSecurityHeader {
+            security_policy_uri: Some(self.security_policy.uri().to_string()),
+            sender_certificate: Some(self.security_policy.local_certificate().to_vec()),
+            receiver_certificate_thumbprint: Some(
+                certificate_thumbprint(self.security_policy.remote_certificate()).into(),
+            ),
+        };
 
         let msg_len = uasc::Header::LEN
             + security_header.encoded_len()
@@ -145,11 +161,6 @@ where
                     }
                     _ => unreachable!(),
                 }
-
-                println!(
-                    "Sending OpenSecureChannelRequest with msg_size: {}",
-                    buf.readable_len()
-                );
                 self.send.send_chunk(buf).await
             })
             .await?;
@@ -294,7 +305,8 @@ where
 pub struct RecvHalf<R> {
     recv: RecvChunk<R>,
     security_policy: Arc<SecurityPolicy>,
-    _pool: Arc<BufferPool>,
+    security_mode: ua::MessageSecurityMode,
+    pool: Arc<BufferPool>,
     decoding_ctx: binary::DecodingCtx,
     channel_id: u32,
     token_id: u32,
@@ -315,11 +327,13 @@ where
         recv: RecvChunk<R>,
         pool: Arc<BufferPool>,
         security_policy: Arc<SecurityPolicy>,
+        security_mode: ua::MessageSecurityMode,
     ) -> Self {
         Self {
             recv,
-            _pool: pool,
+            pool,
             security_policy,
+            security_mode,
             // This structs only decodes headers and can live with an empty decoding context.
             decoding_ctx: binary::DecodingCtx::new(),
             channel_id: 0,
@@ -334,11 +348,12 @@ where
         request_id: u32,
     ) -> Result<ua::OpenSecureChannelResponse, ua::StatusCode> {
         self.recv.recv_chunk(buf).await?;
-
         uacp::verify_err(buf)?;
-        
+
+        let start_signed = buf.read_head();
+
         let header = uasc::Header::decode(buf, &self.decoding_ctx)?;
-        
+
         if header.msg_type != uasc::MsgType::Open || header.is_final != uasc::IsFinal::Final {
             return Err(ua::StatusCode::BadTcpMessageTypeInvalid);
         }
@@ -346,9 +361,59 @@ where
 
         let security_header = uasc::AsymmetricSecurityHeader::decode(buf, &self.decoding_ctx)?;
 
+        // check security policy
         if security_header.security_policy_uri.as_deref() != Some(self.security_policy.uri()) {
             return Err(ua::StatusCode::BadSecurityChecksFailed);
         }
+
+        // check receiver certificate thumbprint if needed
+        if self.security_mode != ua::MessageSecurityMode::None {
+            let Some(thumbprint) = &security_header.receiver_certificate_thumbprint else {
+                return Err(ua::StatusCode::BadSecurityChecksFailed);
+            };
+            let expected_thumbprint =
+                certificate_thumbprint(self.security_policy.local_certificate());
+            if thumbprint != &expected_thumbprint {
+                return Err(ua::StatusCode::BadCertificateInvalid);
+            }
+        }
+
+        // check sender certificate if needed
+        if self.security_mode != ua::MessageSecurityMode::None {
+            let Some(sender_cert) = &security_header.sender_certificate else {
+                return Err(ua::StatusCode::BadSecurityChecksFailed);
+            };
+            // TODO: handle certificate validation (chain, expiration, etc.)
+            if sender_cert != self.security_policy.remote_certificate() {
+                return Err(ua::StatusCode::BadSecurityChecksFailed);
+            }
+        }
+        
+        match self.security_mode {
+            ua::MessageSecurityMode::None => {}
+            ua::MessageSecurityMode::Sign => {
+                self.security_policy.opn_verify_signature(buf)?;
+            }
+            ua::MessageSecurityMode::SignAndEncrypt => {
+                let mut plain_buf = self.pool.acquire().await;
+                
+                // copy the plain headers in order to verify signature
+                let current_pos = buf.read_head();
+                let plain_header = &buf.as_bytes()[start_signed..current_pos];
+                plain_buf.writable_mut()[..current_pos - start_signed].copy_from_slice(plain_header);
+                plain_buf.advance_write_head(current_pos - start_signed);
+                
+                self.security_policy.opn_decrypt_verify_signature_unpad(buf, &mut plain_buf)?;
+                
+                // skip headers that were already decoded and verified
+                plain_buf.advance_read_head(current_pos);
+                
+                std::mem::swap(&mut plain_buf, buf);
+                self.pool.release(plain_buf).await;
+            }
+            _ => unreachable!(),
+        }
+
         let seq_header = uasc::SequenceHeader::decode(buf, &self.decoding_ctx)?;
         if seq_header.request_id != request_id {
             return Err(ua::StatusCode::BadDecodingError);
@@ -380,7 +445,7 @@ where
         self.recv.recv_chunk(buf).await?;
 
         uacp::verify_err(buf)?;
-        
+
         let header = uasc::Header::decode(buf, &self.decoding_ctx)?;
 
         if header.msg_type != uasc::MsgType::Msg {

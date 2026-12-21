@@ -30,7 +30,7 @@ impl Client {
     /// and read the server's namespace array if external namespace decoding is configured.
     pub async fn connect(config: Config) -> Result<Self, ua::StatusCode> {
         let config = Arc::new(config);
-        
+
         let timeout = config.timeout.connection;
 
         let connect_fut = Self::connect_inner(config);
@@ -91,6 +91,7 @@ impl Client {
             session_name: session.name.as_ref().cloned().unwrap_or_default(),
             client_description: ua::ApplicationDescription {
                 application_uri,
+                application_type: ua::ApplicationType::Client,
                 ..Default::default()
             },
             requested_session_timeout: session.timeout as f64,
@@ -167,7 +168,5 @@ struct ClientInner {
 
 #[derive(Debug)]
 enum ClientStack {
-    TcpUascBinary(
-        uasc_binary::Client<net::tcp::OwnedWriteHalf, net::tcp::OwnedReadHalf>,
-    ),
+    TcpUascBinary(uasc_binary::Client<net::tcp::OwnedWriteHalf, net::tcp::OwnedReadHalf>),
 }

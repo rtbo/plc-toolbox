@@ -534,6 +534,7 @@ mod tests {
                 ),
                 pool.clone(),
                 Arc::new(SecurityPolicy::None),
+                ua::MessageSecurityMode::None,
             );
             let task = tokio::spawn(run_secure_channel_recv(recv, pool, cmd_rx, error_tx));
             let (first_tx, mut first_rx) = oneshot::channel();
@@ -613,6 +614,7 @@ mod tests {
                 ),
                 pool.clone(),
                 Arc::new(SecurityPolicy::None),
+                ua::MessageSecurityMode::None,
             );
             let task = tokio::spawn(run_secure_channel_recv(recv, pool, cmd_rx, error_tx));
 
@@ -728,6 +730,7 @@ mod tests {
                 ),
                 pool.clone(),
                 Arc::new(SecurityPolicy::None),
+                ua::MessageSecurityMode::None,
             );
             let task = tokio::spawn(run_secure_channel_recv(recv, pool, cmd_rx, error_tx));
 
@@ -777,6 +780,7 @@ mod tests {
                 ),
                 pool.clone(),
                 Arc::new(SecurityPolicy::None),
+                ua::MessageSecurityMode::None,
             );
             let task = tokio::spawn(run_secure_channel_recv(recv, pool, cmd_rx, error_tx));
             let (first_tx, first_rx) = oneshot::channel();
@@ -820,6 +824,7 @@ mod tests {
                 ),
                 pool.clone(),
                 Arc::new(SecurityPolicy::None),
+                ua::MessageSecurityMode::None,
             );
             let task = tokio::spawn(run_secure_channel_recv(recv, pool, cmd_rx, error_tx));
 
@@ -870,6 +875,7 @@ mod tests {
             ),
             pool.clone(),
             Arc::new(SecurityPolicy::None),
+            ua::MessageSecurityMode::None,
         );
 
         run_secure_channel_recv(recv, pool, cmd_rx, error_tx).await;
@@ -901,6 +907,7 @@ mod tests {
             ),
             pool.clone(),
             Arc::new(SecurityPolicy::None),
+            ua::MessageSecurityMode::None,
         );
         let sc_send = secure_channel::SendHalf::new(
             SendChunk::new(NeverSend, 128),

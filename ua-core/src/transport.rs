@@ -55,6 +55,7 @@ impl<S: SendData> SendChunk<S> {
 
     fn check_size(&self, buf: &binary::Buffer) -> Result<(), ua::StatusCode> {
         if buf.read_head() != 0 || buf.readable_len() < 8 {
+            eprintln!("Invalid buffer state: read_head={}, readable_len={}", buf.read_head(), buf.readable_len());
             return Err(ua::StatusCode::BadInternalError);
         }
         let bytes = buf.readable();

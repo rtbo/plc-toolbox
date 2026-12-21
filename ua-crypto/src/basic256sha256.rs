@@ -27,13 +27,14 @@ impl crate::EncryptionAlgo for AsymAlgo {
         cipher.len()
     }
 
-    fn decrypt(&self, ciphertext: &[u8], plaintext: &mut [u8]) {
+    fn decrypt(&self, ciphertext: &[u8], plaintext: &mut [u8]) -> usize {
         debug_assert!(ciphertext.len() == self.cipher_block_len());
 
         let plain = self.priv_key.oaep_decrypt::<Sha1>(ciphertext).unwrap();
         debug_assert!(plaintext.len() >= plain.len());
 
         plaintext[..plain.len()].copy_from_slice(&plain);
+        plain.len()
     }
 }
 

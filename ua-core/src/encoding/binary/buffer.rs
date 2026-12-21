@@ -1,4 +1,4 @@
-/// A simple buffer where bytes that can be read from and written to.
+/// A simple buffer where bytes that can be written to and read from.
 /// Similar to `BytesMut` but with a simpler API, without implicit resize and no reference counting.
 /// 
 /// The buffer has a write head and a read head.
@@ -119,6 +119,11 @@ impl Buffer {
         self.write_head == self.read_head
     }
 
+    /// Get the length of the writable bytes in the buffer, from the write head to the end of the buffer.
+    pub fn writable_len(&self) -> usize {
+        self.size() - self.write_head
+    }
+
     /// Get a mutable slice of the writable bytes in the buffer, from the write head to the end of the buffer.
     /// This function may be used to write bytes directly into the buffer, and then advance the write head using `advance_write_head`.
     /// Useful for reading data from a socket or file directly into the buffer without intermediate copies.
@@ -132,9 +137,11 @@ impl Buffer {
         self.write_head += distance;
     }
 
-    /// Get the length of the writable bytes in the buffer, from the write head to the end of the buffer.
-    pub fn writable_len(&self) -> usize {
-        self.size() - self.write_head
+    /// Reset the write head at the given position.
+    pub fn reset_write_head(&mut self, position: usize) {
+        debug_assert!(position <= self.len());
+        debug_assert!(position >= self.readable_len());
+        self.write_head = position;
     }
 
     /// Split the buffer and return `(readable, writable)`.
@@ -144,6 +151,18 @@ impl Buffer {
         let (read, write) = self.inner.split_at_mut(self.write_head);
         let read = &read[self.read_head..];
         (read, write)
+    }
+
+    /// Split the readable part of the buffer at the given position and return `(before, after)`.
+    /// After the call, the write head is moved at position.
+    /// This is useful for verifying a signature and removing it from the buffer.
+    pub fn split_readable_at(&mut self, position: usize) -> (&[u8], &[u8]) {
+        let start = self.read_head;
+        let mid = self.read_head + position;
+        let end = self.write_head;
+        debug_assert!(mid <= end);
+        self.write_head = mid;
+        self.inner[start..end].split_at(position)
     }
 
     /// Clear the buffer by resetting the read and write heads to zero.

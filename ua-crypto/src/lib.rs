@@ -4,6 +4,9 @@ pub mod pki;
 mod rsa;
 pub mod x509;
 
+pub use sha1;
+pub use ::rsa::sha2;
+
 pub use basic256sha256::Basic256Sha256Policy;
 use sha1::Digest;
 
@@ -35,6 +38,15 @@ impl PubKeyInfo {
     }
 }
 
+pub fn sha1_digest(data: &[u8]) -> [u8; 20] {
+    let result = sha1::Sha1::digest(data);
+    result.into()
+}
+
+pub fn sha256_digest(data: &[u8]) -> [u8; 32] {
+    let result = sha2::Sha256::digest(data);
+    result.into()
+}
 
 pub trait EncryptionAlgo {
     const URI: &'static str;
@@ -43,7 +55,7 @@ pub trait EncryptionAlgo {
     fn cipher_block_len(&self) -> usize;
     
     fn encrypt(&self, plaintext: &[u8], ciphertext: &mut [u8]) -> usize;
-    fn decrypt(&self, ciphertext: &[u8], plaintext: &mut [u8]);
+    fn decrypt(&self, ciphertext: &[u8], plaintext: &mut [u8]) -> usize;
 }
 
 pub trait SignatureAlgo {
@@ -67,6 +79,11 @@ pub trait SecurityPolicy : Sized {
 
     fn local_certificate(&self) -> &[u8];
     fn remote_certificate(&self) -> &[u8];
+
+    fn local_certificate_sha1(&self) -> [u8; 20] {
+        let result = sha1::Sha1::digest(self.local_certificate());
+        result.into()
+    }
 
     fn remote_certificate_sha1(&self) -> [u8; 20] {
         let result = sha1::Sha1::digest(self.remote_certificate());

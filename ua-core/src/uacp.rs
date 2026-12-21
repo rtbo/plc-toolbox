@@ -20,7 +20,6 @@ pub fn verify_err(buf: &mut binary::Buffer) -> Result<(), ua::StatusCode> {
     if typ == b"ERR" {
         buf.advance_read_head(8);
         let err = Error::decode(buf, &Default::default())?;
-        println!("returning error from UACP: {:?}", err);
         return Err(err.code);
     }
     
