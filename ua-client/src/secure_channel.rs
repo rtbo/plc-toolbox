@@ -27,7 +27,7 @@ where
             ..Default::default()
         },
         client_protocol_version: 0,
-        security_mode: ua::MessageSecurityMode::None,
+        security_mode,
         request_type: ua::SecurityTokenRequestType::Issue,
         client_nonce: vec![],
         requested_lifetime: 60000,
