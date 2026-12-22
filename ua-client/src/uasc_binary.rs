@@ -41,6 +41,10 @@ impl config::Buffer {
 
         let srv_ack = uacp::Acknowledge::msg_decode(&mut buf, decoding_ctx)?;
 
+        if srv_ack.protocol_version != 0 {
+            return Err(ua::StatusCode::BadProtocolVersionUnsupported);
+        }
+
         Ok(Self {
             send_size: srv_ack.receive_buffer_size as usize,
             recv_size: srv_ack.send_buffer_size as usize,

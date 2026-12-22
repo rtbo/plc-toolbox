@@ -39,6 +39,10 @@ where
         .with_buffer(async |recv_buf| recv_half.recv_open(recv_buf, request_id).await)
         .await?;
 
+    if rsp.server_protocol_version != 0 {
+        return Err(ua::StatusCode::BadProtocolVersionUnsupported);
+    }
+
     send_half.channel_id = rsp.security_token.channel_id;
     send_half.token_id = rsp.security_token.token_id;
     recv_half.channel_id = rsp.security_token.channel_id;
