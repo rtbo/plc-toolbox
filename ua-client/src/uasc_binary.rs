@@ -333,7 +333,7 @@ where
         // Keep partial reads alive while processing response registrations.
         let recv = async {
             let mut buf = recv_pool.acquire().await;
-            let recv_res = recv_half.recv_msg(&mut buf).await;
+            let recv_res = recv_half.recv_msg_chunk(&mut buf).await;
             (recv_res, buf)
         };
         tokio::pin!(recv);

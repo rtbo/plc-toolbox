@@ -61,6 +61,7 @@ impl<S: SendData> SendChunk<S> {
         let bytes = buf.readable();
         let msg_len = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
         if msg_len != bytes.len() as u32 {
+            eprintln!("Message length mismatch: msg_len={}, buffer_len={}", msg_len, bytes.len());
             return Err(ua::StatusCode::BadEncodingError);
         }
         if msg_len as usize > self.remote_buffer_size {

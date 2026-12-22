@@ -1,13 +1,16 @@
 mod basic256sha256;
 pub mod der;
 pub mod pki;
+pub mod prf;
 mod rsa;
 pub mod x509;
 
-pub use sha1;
 pub use ::rsa::sha2;
+pub use sha1;
 
 pub use basic256sha256::Basic256Sha256Policy;
+
+use rand::Rng;
 use sha1::Digest;
 
 pub const AES256_SHA256_POLICY_URI: &str =
@@ -48,45 +51,92 @@ pub fn sha256_digest(data: &[u8]) -> [u8; 32] {
     result.into()
 }
 
-pub trait EncryptionAlgo {
+pub trait AsymEncryptionAlgo {
     const URI: &'static str;
 
     fn plain_block_len(&self) -> usize;
     fn cipher_block_len(&self) -> usize;
-    
-    fn encrypt(&self, plaintext: &[u8], ciphertext: &mut [u8]) -> usize;
-    fn decrypt(&self, ciphertext: &[u8], plaintext: &mut [u8]) -> usize;
+
+    fn encrypt_block(&self, plaintext: &[u8], ciphertext: &mut [u8]) -> usize;
+    fn decrypt_block(&self, ciphertext: &[u8], plaintext: &mut [u8]) -> usize;
 }
 
-pub trait SignatureAlgo {
+pub trait AsymSignatureAlgo {
     const URI: &'static str;
 
     /// The length of the signature in bytes
     const LEN: usize;
-    
-    fn sign(&self, message: &[u8], buffer: &mut [u8]);
-    fn verify(&self, message: &[u8], signature: &[u8]) -> bool;
+
+    fn sign_msg(&self, message: &[u8], buffer: &mut [u8]);
+    fn verify_msg(&self, message: &[u8], signature: &[u8]) -> bool;
 }
 
-pub trait SecurityPolicy : Sized {
+pub trait SymEncryptionAlgo {
     const URI: &'static str;
 
-    type AsymEncryption: EncryptionAlgo;
-    type AsymSignature: SignatureAlgo;
+    const BLOCK_LEN: usize;
+
+    fn encrypt_msg(&self, key: &[u8], iv: &[u8], message: &mut [u8]);
+    fn decrypt_msg(&self, key: &[u8], iv: &[u8], message: &mut [u8]);
+}
+
+pub trait SymSignatureAlgo {
+    const URI: &'static str;
+
+    /// The length of the signature in bytes
+    const LEN: usize;
+
+    fn sign_msg(&self, key: &[u8], message: &[u8], signature: &mut [u8]);
+    fn verify_msg(&self, key: &[u8], message: &[u8], signature: &[u8]) -> bool;
+}
+
+pub trait SecurityPolicy: Sized {
+    const URI: &'static str;
+
+    /// The length of the nonce in bytes
+    const NONCE_LEN: usize;
+
+    /// The length of the symmetric signature key in bytes
+    const SIGNATURE_KEY_LEN: usize;
+    /// The length of the symmetric encryption key in bytes
+    const ENCRYPTION_KEY_LEN: usize;
+    /// The length of the symmetric initialization vector in bytes
+    const IV_LEN: usize;
+
+    type AsymEncryption: AsymEncryptionAlgo;
+    type AsymSignature: AsymSignatureAlgo;
+
+    type SymEncryption: SymEncryptionAlgo;
+    type SymSignature: SymSignatureAlgo;
+
+    fn nonce(&self) -> Vec<u8> {
+        let mut nonce = vec![0u8; Self::NONCE_LEN];
+        let mut rng = rand::rng();
+        rng.fill_bytes(&mut nonce);
+        nonce
+    }
 
     fn asym_signature(&self) -> &Self::AsymSignature;
     fn asym_encryption(&self) -> &Self::AsymEncryption;
 
+    fn sym_signature(&self) -> &Self::SymSignature;
+    fn sym_encryption(&self) -> &Self::SymEncryption;
+
     fn local_certificate(&self) -> &[u8];
     fn remote_certificate(&self) -> &[u8];
 
-    fn local_certificate_sha1(&self) -> [u8; 20] {
-        let result = sha1::Sha1::digest(self.local_certificate());
-        result.into()
+    /// Perform the key derivation and store the derived keys in the policy
+    fn derive_keys(&self, secret: &[u8], seed: &[u8]) -> Vec<u8>;
+
+    fn signing_key<'a>(derived_keys: &'a [u8]) -> &'a [u8] {
+        &derived_keys[0..Self::SIGNATURE_KEY_LEN]
     }
 
-    fn remote_certificate_sha1(&self) -> [u8; 20] {
-        let result = sha1::Sha1::digest(self.remote_certificate());
-        result.into()
+    fn encryption_key<'a>(derived_keys: &'a [u8]) -> &'a [u8] {
+        &derived_keys[Self::SIGNATURE_KEY_LEN..Self::SIGNATURE_KEY_LEN + Self::ENCRYPTION_KEY_LEN]
+    }
+
+    fn iv<'a>(derived_keys: &'a [u8]) -> &'a [u8] {
+        &derived_keys[Self::SIGNATURE_KEY_LEN + Self::ENCRYPTION_KEY_LEN..]
     }
 }

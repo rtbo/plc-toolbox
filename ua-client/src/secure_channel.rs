@@ -19,9 +19,9 @@ where
     R: transport::RecvData + Send,
 {
     let mut send_half = SendHalf::new(send, send_pool, security_policy.clone(), security_mode);
-    let mut recv_half = RecvHalf::new(recv, recv_pool.clone(), security_policy, security_mode);
+    let mut recv_half = RecvHalf::new(recv, recv_pool.clone(), security_policy.clone(), security_mode);
 
-    let msg = ua::OpenSecureChannelRequest {
+    let req = ua::OpenSecureChannelRequest {
         request_header: ua::RequestHeader {
             timestamp: ua::DateTime::now(),
             ..Default::default()
@@ -29,11 +29,11 @@ where
         client_protocol_version: 0,
         security_mode,
         request_type: ua::SecurityTokenRequestType::Issue,
-        client_nonce: vec![],
+        client_nonce: security_policy.nonce(),
         requested_lifetime: 60000,
     };
 
-    send_half.send_open(msg, request_id).await?;
+    send_half.send_open(&req, request_id).await?;
 
     let rsp = recv_pool
         .with_buffer(async |recv_buf| recv_half.recv_open(recv_buf, request_id).await)
@@ -43,8 +43,13 @@ where
         return Err(ua::StatusCode::BadProtocolVersionUnsupported);
     }
 
+    let client_derived_keys = security_policy.derived_keys(&rsp.server_nonce, &req.client_nonce);
+    let server_derived_keys = security_policy.derived_keys(&req.client_nonce, &rsp.server_nonce);
+
+    send_half.derived_keys = client_derived_keys;
     send_half.channel_id = rsp.security_token.channel_id;
     send_half.token_id = rsp.security_token.token_id;
+    recv_half.derived_keys = server_derived_keys;
     recv_half.channel_id = rsp.security_token.channel_id;
     recv_half.token_id = rsp.security_token.token_id;
 
@@ -68,6 +73,7 @@ pub struct SendHalf<S> {
     pool: Arc<BufferPool>,
     security_policy: Arc<SecurityPolicy>,
     security_mode: ua::MessageSecurityMode,
+    derived_keys: Vec<u8>,
     channel_id: u32,
     token_id: u32,
     sequence_number: u32,
@@ -88,6 +94,7 @@ where
             pool,
             security_policy,
             security_mode,
+            derived_keys: Vec::new(),
             channel_id: 0,
             token_id: 0,
             sequence_number: 0,
@@ -96,12 +103,13 @@ where
 
     async fn send_open(
         &mut self,
-        msg: ua::OpenSecureChannelRequest,
+        msg: &ua::OpenSecureChannelRequest,
         request_id: u32,
     ) -> Result<(), ua::StatusCode> {
         let encoding_node_id = ua::OpenSecureChannelRequest::BINARY_ENCODING_NODE_ID;
         let body_len = encoding_node_id.encoded_len() + msg.encoded_len();
 
+        #[cfg(feature = "crypto")]
         let security_header = uasc::AsymmetricSecurityHeader {
             security_policy_uri: Some(self.security_policy.uri().to_string()),
             sender_certificate: Some(self.security_policy.local_certificate().to_vec()),
@@ -109,13 +117,19 @@ where
                 certificate_thumbprint(self.security_policy.remote_certificate()).into(),
             ),
         };
+        #[cfg(not(feature = "crypto"))]
+        let security_header = uasc::AsymmetricSecurityHeader {
+            security_policy_uri: Some(self.security_policy.uri().to_string()),
+            sender_certificate: None,
+            receiver_certificate_thumbprint: None,
+        };
 
         let msg_len = uasc::Header::LEN
             + security_header.encoded_len()
             + match self.security_mode {
                 ua::MessageSecurityMode::None => uasc::SequenceHeader::LEN + body_len,
                 ua::MessageSecurityMode::Sign => {
-                    uasc::SequenceHeader::LEN + self.security_policy.opn_signature_len() as u32
+                    uasc::SequenceHeader::LEN + body_len + self.security_policy.opn_signature_len() as u32
                 }
                 ua::MessageSecurityMode::SignAndEncrypt => {
                     self.security_policy.opn_padded_signed_encrypted_len(
@@ -211,8 +225,7 @@ where
         F: FnOnce(&mut binary::Buffer),
     {
         let max_send_size = self.send.remote_buffer_size();
-
-        let max_body_len = self.security_policy.max_body_size(max_send_size);
+        let max_body_len = self.security_policy.msg_max_body_size(max_send_size);
 
         if body_len as usize <= max_body_len {
             // Single chunk message
@@ -267,17 +280,30 @@ where
     where
         F: FnOnce(&mut binary::Buffer),
     {
-        let security_header = uasc::SymmetricSecurityHeader {
-            token_id: self.token_id,
-        };
+        let msg_len = uasc::Header::LEN
+            + uasc::SymmetricSecurityHeader::LEN
+            + match self.security_mode {
+                ua::MessageSecurityMode::None => uasc::SequenceHeader::LEN + body_len,
+                ua::MessageSecurityMode::Sign => {
+                    uasc::SequenceHeader::LEN + body_len + self.security_policy.msg_signature_len() as u32
+                }
+                ua::MessageSecurityMode::SignAndEncrypt => {
+                    self.security_policy.msg_padded_signed_encrypted_len(
+                        (uasc::SequenceHeader::LEN + body_len) as usize,
+                    ) as u32
+                }
+                _ => unreachable!(),
+            };
+        
         let header = uasc::Header {
             msg_type,
             is_final,
-            msg_size: uasc::Header::LEN
-                + uasc::SymmetricSecurityHeader::LEN
-                + uasc::SequenceHeader::LEN
-                + body_len,
+            msg_size: msg_len,
             secure_channel_id: self.channel_id,
+        };
+        
+        let security_header = uasc::SymmetricSecurityHeader {
+            token_id: self.token_id,
         };
 
         let seq_header = uasc::SequenceHeader {
@@ -289,8 +315,27 @@ where
             .with_buffer(async |buf| {
                 header.encode(buf);
                 security_header.encode(buf);
+                
+                let encrypt_start = buf.write_head();
+
                 seq_header.encode(buf);
                 encode_fn(buf);
+
+                match self.security_mode {
+                    ua::MessageSecurityMode::None => {}
+                    ua::MessageSecurityMode::Sign => {
+                        self.security_policy.msg_sign(&self.derived_keys, buf);
+                    }
+                    ua::MessageSecurityMode::SignAndEncrypt => {
+                        self.security_policy.msg_pad_sign_encrypt(
+                            &self.derived_keys,
+                            buf,
+                            encrypt_start,
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+                
                 self.send.send_chunk(buf).await
             })
             .await?;
@@ -310,6 +355,7 @@ pub struct RecvHalf<R> {
     recv: RecvChunk<R>,
     security_policy: Arc<SecurityPolicy>,
     security_mode: ua::MessageSecurityMode,
+    derived_keys: Vec<u8>,
     pool: Arc<BufferPool>,
     decoding_ctx: binary::DecodingCtx,
     channel_id: u32,
@@ -338,6 +384,7 @@ where
             pool,
             security_policy,
             security_mode,
+            derived_keys: Vec::new(),
             // This structs only decodes headers and can live with an empty decoding context.
             decoding_ctx: binary::DecodingCtx::new(),
             channel_id: 0,
@@ -392,11 +439,14 @@ where
                 return Err(ua::StatusCode::BadSecurityChecksFailed);
             }
         }
-        
+
         match self.security_mode {
             ua::MessageSecurityMode::None => {}
             ua::MessageSecurityMode::Sign => {
+                let current_pos = buf.read_head();
+                buf.reset_read_head(start_signed);
                 self.security_policy.opn_verify_signature(buf)?;
+                buf.reset_read_head(current_pos);
             }
             ua::MessageSecurityMode::SignAndEncrypt => {
                 let mut plain_buf = self.pool.acquire().await;
@@ -418,12 +468,14 @@ where
             _ => unreachable!(),
         }
 
+
         let seq_header = uasc::SequenceHeader::decode(buf, &self.decoding_ctx)?;
         if seq_header.request_id != request_id {
             return Err(ua::StatusCode::BadDecodingError);
         }
 
         let encoding_node_id = ua::NodeId::decode(buf, &self.decoding_ctx)?;
+        
         let rsp = match encoding_node_id {
             ua::ServiceFault::BINARY_ENCODING_NODE_ID => {
                 let resp = ua::ServiceFault::decode(buf, &self.decoding_ctx)?;
@@ -442,13 +494,15 @@ where
         Ok(rsp)
     }
 
-    pub async fn recv_msg(
+    pub async fn recv_msg_chunk(
         &mut self,
         buf: &mut binary::Buffer,
     ) -> Result<RecvChunkInfo, ua::StatusCode> {
         self.recv.recv_chunk(buf).await?;
 
         uacp::verify_err(buf)?;
+
+        let start_signed = buf.read_head();
 
         let header = uasc::Header::decode(buf, &self.decoding_ctx)?;
 
@@ -463,10 +517,29 @@ where
             return Err(ua::StatusCode::BadSecureChannelTokenUnknown);
         }
 
+        match self.security_mode {
+            ua::MessageSecurityMode::None => {}
+            ua::MessageSecurityMode::Sign => {
+                let current_pos = buf.read_head();
+                buf.reset_read_head(start_signed);
+                self.security_policy.msg_verify_signature(&self.derived_keys, buf)?;
+                buf.reset_read_head(current_pos);
+            }
+            ua::MessageSecurityMode::SignAndEncrypt => {
+                let encrypt_start = buf.read_head();
+                buf.reset_read_head(start_signed);
+                self.security_policy.msg_decrypt_verify_signature_unpad(&self.derived_keys, buf, encrypt_start)?;
+                buf.reset_read_head(encrypt_start);
+            }
+            _ => unreachable!(),
+        }
+
         let seq_header = uasc::SequenceHeader::decode(buf, &self.decoding_ctx)?;
+        
         if seq_header.sequence_number != self.srv_seq_number + 1 {
             return Err(ua::StatusCode::BadSequenceNumberInvalid);
         }
+        
         self.srv_seq_number = seq_header.sequence_number;
         Ok(RecvChunkInfo {
             request_id: seq_header.request_id,

@@ -98,9 +98,21 @@ impl Buffer {
         self.write_head
     }
 
+    /// Reset the read head at given position
+    pub fn reset_read_head(&mut self, position: usize) {
+        debug_assert!(position <= self.write_head);
+        self.read_head = position;
+    }
+
     /// Get a slice of the readable bytes in the buffer, from the read head to the write head.
     pub fn readable(&self) -> &[u8] {
         &self.inner[self.read_head..self.write_head]
+    }
+
+    /// Get a mutable slice of the readable bytes in the buffer, from the read head to the write head.
+    /// This is useful for in-place encryption
+    pub fn readable_mut(&mut self) -> &mut [u8] {
+        &mut self.inner[self.read_head..self.write_head]
     }
 
     /// Get the length of the readable bytes in the buffer, from the read head to the write head.
