@@ -7,7 +7,6 @@ license.workspace = true
 build = "build.rs"
 
 [dependencies]
-ua-crypto = { workspace = true, optional = true  }
 ua-macros.workspace = true
 
 chrono = { workspace = true, optional = true }
@@ -21,7 +20,5 @@ phf = "0.14.0"
 ua-nsc.workspace = true
 
 [features]
-default = ["crypto"]
 chrono = ["dep:chrono"]
-crypto = ["dep:ua-crypto"]
 uuid = ["dep:uuid"]

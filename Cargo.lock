@@ -3157,7 +3157,7 @@ dependencies = [
  "pkcs1",
  "pkcs8",
  "rand_core",
- "sha2 0.11.0",
+ "sha2 0.11.3",
  "signature",
  "spki",
  "zeroize",
@@ -3479,9 +3479,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.0"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "446ba717509524cb3f22f17ecc096f10f4822d76ab5c0b9822c5f9c284e825f4"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.2",
@@ -4409,7 +4409,7 @@ dependencies = [
  "tokio",
  "ua-client",
  "ua-core",
- "ua-crypto",
+ "ua-security",
 ]
 
 [[package]]
@@ -4428,7 +4428,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "ua-core",
- "ua-crypto",
+ "ua-security",
 ]
 
 [[package]]
@@ -4440,24 +4440,9 @@ dependencies = [
  "phf 0.14.0",
  "thiserror 2.0.21",
  "tokio",
- "ua-crypto",
  "ua-macros",
  "ua-nsc",
  "uuid",
-]
-
-[[package]]
-name = "ua-crypto"
-version = "0.1.0"
-dependencies = [
- "aes",
- "cbc",
- "hex",
- "hmac",
- "rand",
- "rsa",
- "sha1",
- "x509-parser",
 ]
 
 [[package]]
@@ -4487,6 +4472,21 @@ dependencies = [
  "clap",
  "phf_codegen 0.14.0",
  "quick-xml 0.42.0",
+]
+
+[[package]]
+name = "ua-security"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "cbc",
+ "hmac",
+ "rand",
+ "rsa",
+ "sha1",
+ "sha2 0.11.3",
+ "ua-core",
+ "x509-parser",
 ]
 
 [[package]]

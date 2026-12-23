@@ -6,9 +6,9 @@ members = [
   "ua-cert-info",
   "ua-client",
   "ua-core",
-  "ua-crypto",
   "ua-macros",
   "ua-nsc",
+  "ua-security",
 
   "ua-lab/json",
 ]
@@ -22,9 +22,9 @@ license = "MIT"
 [workspace.dependencies]
 ua-client = { path = "ua-client" }
 ua-core = { path = "ua-core" }
-ua-crypto = { path = "ua-crypto" }
 ua-macros = { path = "ua-macros" }
 ua-nsc = { path = "ua-nsc" }
+ua-security = { path = "ua-security" }
 
 anyhow = "1.0.104"
 chrono = "0.4.45"

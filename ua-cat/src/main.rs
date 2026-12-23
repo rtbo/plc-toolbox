@@ -1,4 +1,6 @@
 use ua_core::ua;
+#[cfg(feature = "crypto")]
+use ua_security::crypto;
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
@@ -60,17 +62,17 @@ async fn main() -> std::process::ExitCode {
         if let Some(cert_file) = args.get_option("certificate") {
             let cert = std::fs::read(cert_file)
                 .expect("Failed to read certificate file");
-            config.security.certificate = ua_crypto::der::from_pem_or_der(cert)
+            config.security.certificate = crypto::der::from_pem_or_der(cert)
                 .expect("Failed to parse certificate");
         } 
         if let Some(key_file) = args.get_option("private-key") {
             let key = std::fs::read(key_file)
                 .expect("Failed to read private key file");
-            config.security.private_key = ua_crypto::der::from_pem_or_der(key)
+            config.security.private_key = crypto::der::from_pem_or_der(key)
                 .expect("Failed to parse private key");
         }
-        if let Some(pki_dir) = args.get_option("pki-store") {
-            config.security.pki_store = Some(ua_crypto::pki::StoreConfig::Fs(pki_dir.into()));
+        if let Some(_pki_dir) = args.get_option("pki-store") {
+            config.security.pki_store = Some(());
         }
         config
     };

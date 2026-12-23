@@ -6,7 +6,7 @@
 // use x509_parser::x509::X509Name;
 
 use x509_parser::public_key::PublicKey;
-use crate::PubKeyInfo;
+use super::PubKeyInfo;
 
 /// Retrieve the public key info from the certificate
 pub fn certificate_pubkeyinfo(cert: &[u8]) -> Result<PubKeyInfo, String> {

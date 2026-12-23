@@ -3,23 +3,55 @@ use std::sync::Arc;
 use ua_core::encoding::Ns0BinaryEncodingId;
 use ua_core::encoding::binary::{self, Decode, Encode};
 use ua_core::transport::{self, RecvChunk, SendChunk};
-use ua_core::{BufferPool, SecurityPolicy, ua, uacp, uasc};
+use ua_core::{BufferPool, ua, uacp, uasc};
+use ua_security::SecurityPolicy;
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AsymContext {
+    local_certificate: Vec<u8>,
+    remote_certificate: Vec<u8>,
+    keys: ua_security::AsymKeys,
+}
 
 pub async fn open<S, R>(
     send: SendChunk<S>,
     recv: RecvChunk<R>,
     send_pool: Arc<BufferPool>,
     recv_pool: Arc<BufferPool>,
-    security_policy: Arc<SecurityPolicy>,
-    security_mode: ua::MessageSecurityMode,
+    config: Arc<crate::Config>,
+    endpoint: ua::EndpointDescription,
     request_id: u32,
 ) -> Result<(SendHalf<S>, RecvHalf<R>), ua::StatusCode>
 where
     S: transport::SendData + Send,
     R: transport::RecvData + Send,
 {
-    let mut send_half = SendHalf::new(send, send_pool, security_policy.clone(), security_mode);
-    let mut recv_half = RecvHalf::new(recv, recv_pool.clone(), security_policy.clone(), security_mode);
+    let security_policy = ua_security::SecurityPolicy::new(&endpoint.security_policy_uri);
+    let security_mode = endpoint.security_mode;
+
+    let asym_keys =
+        security_policy.asym_keys(&config.security.private_key, &endpoint.server_certificate);
+
+    let asym_context = Arc::new(AsymContext {
+        local_certificate: config.security.certificate.clone(),
+        remote_certificate: endpoint.server_certificate,
+        keys: asym_keys,
+    });
+
+    let mut send_half = SendHalf::new(
+        send,
+        send_pool,
+        security_policy.clone(),
+        security_mode,
+        asym_context.clone(),
+    );
+    let mut recv_half = RecvHalf::new(
+        recv,
+        recv_pool.clone(),
+        security_policy.clone(),
+        security_mode,
+        asym_context,
+    );
 
     let req = ua::OpenSecureChannelRequest {
         request_header: ua::RequestHeader {
@@ -43,37 +75,27 @@ where
         return Err(ua::StatusCode::BadProtocolVersionUnsupported);
     }
 
-    let client_derived_keys = security_policy.derived_keys(&rsp.server_nonce, &req.client_nonce);
-    let server_derived_keys = security_policy.derived_keys(&req.client_nonce, &rsp.server_nonce);
+    let send_sym_keys = security_policy.sym_keys(&rsp.server_nonce, &req.client_nonce);
+    let recv_sym_keys = security_policy.sym_keys(&req.client_nonce, &rsp.server_nonce);
 
-    send_half.derived_keys = client_derived_keys;
+    send_half.sym_keys = send_sym_keys;
     send_half.channel_id = rsp.security_token.channel_id;
     send_half.token_id = rsp.security_token.token_id;
-    recv_half.derived_keys = server_derived_keys;
+    recv_half.sym_keys = recv_sym_keys;
     recv_half.channel_id = rsp.security_token.channel_id;
     recv_half.token_id = rsp.security_token.token_id;
 
     Ok((send_half, recv_half))
 }
 
-#[cfg(feature = "crypto")]
-fn certificate_thumbprint(cert: &[u8]) -> [u8; 20] {
-    let digest = ua_crypto::sha1_digest(cert);
-    digest.into()
-}
-
-#[cfg(not(feature = "crypto"))]
-fn certificate_thumbprint(cert: &[u8]) -> [u8; 20] {
-    [0u8; 20]
-}
-
 #[derive(Debug)]
 pub struct SendHalf<S> {
     send: SendChunk<S>,
     pool: Arc<BufferPool>,
-    security_policy: Arc<SecurityPolicy>,
+    security_policy: SecurityPolicy,
     security_mode: ua::MessageSecurityMode,
-    derived_keys: Vec<u8>,
+    asym_context: Arc<AsymContext>,
+    sym_keys: ua_security::SymKeys,
     channel_id: u32,
     token_id: u32,
     sequence_number: u32,
@@ -86,15 +108,17 @@ where
     pub(super) fn new(
         send: SendChunk<S>,
         pool: Arc<BufferPool>,
-        security_policy: Arc<SecurityPolicy>,
+        security_policy: SecurityPolicy,
         security_mode: ua::MessageSecurityMode,
+        asym_context: Arc<AsymContext>,
     ) -> Self {
         Self {
             send,
             pool,
             security_policy,
             security_mode,
-            derived_keys: Vec::new(),
+            asym_context,
+            sym_keys: Default::default(),
             channel_id: 0,
             token_id: 0,
             sequence_number: 0,
@@ -109,19 +133,12 @@ where
         let encoding_node_id = ua::OpenSecureChannelRequest::BINARY_ENCODING_NODE_ID;
         let body_len = encoding_node_id.encoded_len() + msg.encoded_len();
 
-        #[cfg(feature = "crypto")]
         let security_header = uasc::AsymmetricSecurityHeader {
             security_policy_uri: Some(self.security_policy.uri().to_string()),
-            sender_certificate: Some(self.security_policy.local_certificate().to_vec()),
+            sender_certificate: Some(self.asym_context.local_certificate.clone()),
             receiver_certificate_thumbprint: Some(
-                certificate_thumbprint(self.security_policy.remote_certificate()).into(),
+                ua_security::certificate_thumbprint(&self.asym_context.remote_certificate).into(),
             ),
-        };
-        #[cfg(not(feature = "crypto"))]
-        let security_header = uasc::AsymmetricSecurityHeader {
-            security_policy_uri: Some(self.security_policy.uri().to_string()),
-            sender_certificate: None,
-            receiver_certificate_thumbprint: None,
         };
 
         let msg_len = uasc::Header::LEN
@@ -129,10 +146,13 @@ where
             + match self.security_mode {
                 ua::MessageSecurityMode::None => uasc::SequenceHeader::LEN + body_len,
                 ua::MessageSecurityMode::Sign => {
-                    uasc::SequenceHeader::LEN + body_len + self.security_policy.opn_signature_len() as u32
+                    uasc::SequenceHeader::LEN
+                        + body_len
+                        + self.security_policy.asym_signature_len() as u32
                 }
                 ua::MessageSecurityMode::SignAndEncrypt => {
-                    self.security_policy.opn_padded_signed_encrypted_len(
+                    self.security_policy.asym_padded_signed_encrypted_len(
+                        &self.asym_context.keys,
                         (uasc::SequenceHeader::LEN + body_len) as usize,
                     ) as u32
                 }
@@ -165,11 +185,12 @@ where
                 match self.security_mode {
                     ua::MessageSecurityMode::None => {}
                     ua::MessageSecurityMode::Sign => {
-                        self.security_policy.opn_sign(buf);
+                        self.security_policy.asym_sign(&self.asym_context.keys, buf);
                     }
                     ua::MessageSecurityMode::SignAndEncrypt => {
                         let mut cipher_buf = self.pool.acquire().await;
-                        self.security_policy.opn_pad_sign_encrypt(
+                        self.security_policy.asym_pad_sign_encrypt(
+                            &self.asym_context.keys,
                             buf,
                             &mut cipher_buf,
                             encrypt_start,
@@ -224,8 +245,23 @@ where
     where
         F: FnOnce(&mut binary::Buffer),
     {
-        let max_send_size = self.send.remote_buffer_size();
-        let max_body_len = self.security_policy.msg_max_body_size(max_send_size);
+        let max_send_len = self.send.remote_buffer_size();
+        let plain_headers_len = (uasc::Header::LEN + uasc::SymmetricSecurityHeader::LEN) as usize;
+        let cipher_headers_len = uasc::SequenceHeader::LEN as usize;
+
+        let max_body_len = match self.security_mode {
+            ua::MessageSecurityMode::None => max_send_len - plain_headers_len - cipher_headers_len,
+            ua::MessageSecurityMode::Sign => {
+                max_send_len
+                    - plain_headers_len
+                    - cipher_headers_len
+                    - self.security_policy.sym_signature_len()
+            }
+            ua::MessageSecurityMode::SignAndEncrypt => self
+                .security_policy
+                .sym_signencrypt_max_body_len(max_send_len, plain_headers_len, cipher_headers_len),
+            _ => unreachable!(),
+        };
 
         if body_len as usize <= max_body_len {
             // Single chunk message
@@ -285,23 +321,25 @@ where
             + match self.security_mode {
                 ua::MessageSecurityMode::None => uasc::SequenceHeader::LEN + body_len,
                 ua::MessageSecurityMode::Sign => {
-                    uasc::SequenceHeader::LEN + body_len + self.security_policy.msg_signature_len() as u32
+                    uasc::SequenceHeader::LEN
+                        + body_len
+                        + self.security_policy.sym_signature_len() as u32
                 }
                 ua::MessageSecurityMode::SignAndEncrypt => {
-                    self.security_policy.msg_padded_signed_encrypted_len(
+                    self.security_policy.sym_padded_signed_encrypted_len(
                         (uasc::SequenceHeader::LEN + body_len) as usize,
                     ) as u32
                 }
                 _ => unreachable!(),
             };
-        
+
         let header = uasc::Header {
             msg_type,
             is_final,
             msg_size: msg_len,
             secure_channel_id: self.channel_id,
         };
-        
+
         let security_header = uasc::SymmetricSecurityHeader {
             token_id: self.token_id,
         };
@@ -315,7 +353,7 @@ where
             .with_buffer(async |buf| {
                 header.encode(buf);
                 security_header.encode(buf);
-                
+
                 let encrypt_start = buf.write_head();
 
                 seq_header.encode(buf);
@@ -324,18 +362,18 @@ where
                 match self.security_mode {
                     ua::MessageSecurityMode::None => {}
                     ua::MessageSecurityMode::Sign => {
-                        self.security_policy.msg_sign(&self.derived_keys, buf);
+                        self.security_policy.sym_sign(&self.sym_keys, buf);
                     }
                     ua::MessageSecurityMode::SignAndEncrypt => {
-                        self.security_policy.msg_pad_sign_encrypt(
-                            &self.derived_keys,
+                        self.security_policy.sym_pad_sign_encrypt(
+                            &self.sym_keys,
                             buf,
                             encrypt_start,
                         );
                     }
                     _ => unreachable!(),
                 }
-                
+
                 self.send.send_chunk(buf).await
             })
             .await?;
@@ -353,9 +391,10 @@ where
 #[derive(Debug)]
 pub struct RecvHalf<R> {
     recv: RecvChunk<R>,
-    security_policy: Arc<SecurityPolicy>,
+    security_policy: SecurityPolicy,
     security_mode: ua::MessageSecurityMode,
-    derived_keys: Vec<u8>,
+    asym_context: Arc<AsymContext>,
+    sym_keys: ua_security::SymKeys,
     pool: Arc<BufferPool>,
     decoding_ctx: binary::DecodingCtx,
     channel_id: u32,
@@ -376,15 +415,17 @@ where
     pub(super) fn new(
         recv: RecvChunk<R>,
         pool: Arc<BufferPool>,
-        security_policy: Arc<SecurityPolicy>,
+        security_policy: SecurityPolicy,
         security_mode: ua::MessageSecurityMode,
+        asym_context: Arc<AsymContext>,
     ) -> Self {
         Self {
             recv,
             pool,
             security_policy,
             security_mode,
-            derived_keys: Vec::new(),
+            asym_context,
+            sym_keys: ua_security::SymKeys::default(),
             // This structs only decodes headers and can live with an empty decoding context.
             decoding_ctx: binary::DecodingCtx::new(),
             channel_id: 0,
@@ -414,17 +455,20 @@ where
 
         // check security policy
         if security_header.security_policy_uri.as_deref() != Some(self.security_policy.uri()) {
+            eprintln!("Security policy mismatch: expected {}, got {:?}", self.security_policy.uri(), security_header.security_policy_uri);
             return Err(ua::StatusCode::BadSecurityChecksFailed);
         }
 
         // check receiver certificate thumbprint if needed
         if self.security_mode != ua::MessageSecurityMode::None {
             let Some(thumbprint) = &security_header.receiver_certificate_thumbprint else {
+                eprintln!("Missing receiver certificate thumbprint in security header");
                 return Err(ua::StatusCode::BadSecurityChecksFailed);
             };
             let expected_thumbprint =
-                certificate_thumbprint(self.security_policy.local_certificate());
+                ua_security::certificate_thumbprint(&self.asym_context.local_certificate);
             if thumbprint != &expected_thumbprint {
+                eprintln!("Receiver certificate thumbprint mismatch: expected {:?}, got {:?}", expected_thumbprint, thumbprint);
                 return Err(ua::StatusCode::BadCertificateInvalid);
             }
         }
@@ -432,10 +476,12 @@ where
         // check sender certificate if needed
         if self.security_mode != ua::MessageSecurityMode::None {
             let Some(sender_cert) = &security_header.sender_certificate else {
+                eprintln!("Missing sender certificate in security header");
                 return Err(ua::StatusCode::BadSecurityChecksFailed);
             };
             // TODO: handle certificate validation (chain, expiration, etc.)
-            if sender_cert != self.security_policy.remote_certificate() {
+            if sender_cert != &self.asym_context.remote_certificate {
+                eprintln!("Sender certificate mismatch: expected {:?}, got {:?}", self.asym_context.remote_certificate, sender_cert);
                 return Err(ua::StatusCode::BadSecurityChecksFailed);
             }
         }
@@ -445,37 +491,39 @@ where
             ua::MessageSecurityMode::Sign => {
                 let current_pos = buf.read_head();
                 buf.reset_read_head(start_signed);
-                self.security_policy.opn_verify_signature(buf)?;
+                self.security_policy
+                    .asym_verify(&self.asym_context.keys, buf)?;
                 buf.reset_read_head(current_pos);
             }
             ua::MessageSecurityMode::SignAndEncrypt => {
                 let mut plain_buf = self.pool.acquire().await;
-                
-                // copy the plain headers in order to verify signature
-                let current_pos = buf.read_head();
-                let plain_header = &buf.as_bytes()[start_signed..current_pos];
-                plain_buf.writable_mut()[..current_pos - start_signed].copy_from_slice(plain_header);
-                plain_buf.advance_write_head(current_pos - start_signed);
-                
-                self.security_policy.opn_decrypt_verify_signature_unpad(buf, &mut plain_buf)?;
-                
-                // skip headers that were already decoded and verified
-                plain_buf.advance_read_head(current_pos);
-                
+
+                let encrypt_start = buf.read_head();
+                buf.reset_read_head(start_signed);
+                buf.transfer_bytes_to(&mut plain_buf, encrypt_start);
+
+                self.security_policy.asym_decrypt_verify_unpad(
+                    &self.asym_context.keys,
+                    buf,
+                    &mut plain_buf,
+                )?;
+
+                plain_buf.advance_read_head(encrypt_start);
+
                 std::mem::swap(&mut plain_buf, buf);
                 self.pool.release(plain_buf).await;
             }
             _ => unreachable!(),
         }
 
-
         let seq_header = uasc::SequenceHeader::decode(buf, &self.decoding_ctx)?;
         if seq_header.request_id != request_id {
+            eprintln!("Request ID mismatch: expected {}, got {}", request_id, seq_header.request_id);
             return Err(ua::StatusCode::BadDecodingError);
         }
 
         let encoding_node_id = ua::NodeId::decode(buf, &self.decoding_ctx)?;
-        
+
         let rsp = match encoding_node_id {
             ua::ServiceFault::BINARY_ENCODING_NODE_ID => {
                 let resp = ua::ServiceFault::decode(buf, &self.decoding_ctx)?;
@@ -522,24 +570,28 @@ where
             ua::MessageSecurityMode::Sign => {
                 let current_pos = buf.read_head();
                 buf.reset_read_head(start_signed);
-                self.security_policy.msg_verify_signature(&self.derived_keys, buf)?;
+                self.security_policy.sym_verify(&self.sym_keys, buf)?;
                 buf.reset_read_head(current_pos);
             }
             ua::MessageSecurityMode::SignAndEncrypt => {
                 let encrypt_start = buf.read_head();
                 buf.reset_read_head(start_signed);
-                self.security_policy.msg_decrypt_verify_signature_unpad(&self.derived_keys, buf, encrypt_start)?;
+                self.security_policy.sym_decrypt_verify_unpad(
+                    &self.sym_keys,
+                    buf,
+                    encrypt_start,
+                )?;
                 buf.reset_read_head(encrypt_start);
             }
             _ => unreachable!(),
         }
 
         let seq_header = uasc::SequenceHeader::decode(buf, &self.decoding_ctx)?;
-        
+
         if seq_header.sequence_number != self.srv_seq_number + 1 {
             return Err(ua::StatusCode::BadSequenceNumberInvalid);
         }
-        
+
         self.srv_seq_number = seq_header.sequence_number;
         Ok(RecvChunkInfo {
             request_id: seq_header.request_id,
@@ -578,8 +630,13 @@ mod tests {
     fn send_half() -> SendHalf<MockSendData> {
         let pool = Arc::new(BufferPool::new(10, 65536));
         let send = SendChunk::new(MockSendData::new(), 65536);
-        let policy = Arc::new(SecurityPolicy::None);
-        SendHalf::new(send, pool, policy, ua::MessageSecurityMode::None)
+        SendHalf::new(
+            send,
+            pool,
+            SecurityPolicy::None,
+            ua::MessageSecurityMode::None,
+            Default::default(),
+        )
     }
 
     #[test]

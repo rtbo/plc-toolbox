@@ -71,26 +71,18 @@ impl Client {
 
         let explicit_mode = config.security.effective_explicit_mode();
 
-        #[cfg(feature = "crypto")]
         let compatible_security_policies =
-            ua_crypto::x509::certificate_pubkeyinfo(&config.security.certificate)
-                .map(|pubkeyinfo| pubkeyinfo.compatible_policies())
-                .unwrap_or(&[]);
+            ua_security::policies_compatible_with_certificate(&config.security.certificate);
 
-        let compatible_endpoints = endpoints
+        let mut compatible_endpoints = endpoints
             .into_iter()
             .filter(|e| e.endpoint_url.starts_with(scheme))
-            .filter(|e| explicit_mode.map_or(true, |mode| e.security_mode == mode));
+            .filter(|e| explicit_mode.map_or(true, |mode| e.security_mode == mode))
+            .filter(|e| compatible_security_policies.contains(&e.security_policy_uri.as_str()))
+            .collect::<Vec<_>>();
 
-        #[cfg(feature = "crypto")]
-        let compatible_endpoints = compatible_endpoints.filter(|e| {
-            e.security_mode == ua::MessageSecurityMode::None
-                || compatible_security_policies.contains(&e.security_policy_uri.as_str())
-        });
-
-        let mut compatible_endpoints = compatible_endpoints.collect::<Vec<_>>();
-
-        // sort by security level, descending (more secure modes first), with advantage to SignAndEncrypt, then Sign
+        // Sort by security level, descending (more secure modes first)
+        // If security_mode is open, advantage is given to SignAndEncrypt, then Sign 
         compatible_endpoints.sort_by_key(|e| {
             std::cmp::Reverse(e.security_level as u32 * 10 + e.security_mode as u32)
         });
@@ -103,21 +95,6 @@ impl Client {
         endpoint: ua::EndpointDescription,
         conn: Option<(String, StackConnection)>,
     ) -> Result<Self, ua::StatusCode> {
-        #[cfg(feature = "crypto")]
-        let (local_certificate, priv_key) = (
-            config.security.certificate.clone(),
-            config.security.private_key.as_slice(),
-        );
-        #[cfg(not(feature = "crypto"))]
-        let (local_certificate, priv_key) = (Vec::new(), &[]);
-
-        let security_policy = ua_core::SecurityPolicy::new(
-            &endpoint.security_policy_uri,
-            endpoint.server_certificate.clone(),
-            local_certificate,
-            priv_key,
-        )?;
-
         if !endpoint.endpoint_url.starts_with("opc.tcp://") {
             return Err(ua::StatusCode::BadInvalidArgument);
         }
@@ -139,8 +116,7 @@ impl Client {
             config.clone(),
             write_half,
             read_half,
-            security_policy,
-            endpoint.security_mode,
+            endpoint,
         )
         .await?;
 

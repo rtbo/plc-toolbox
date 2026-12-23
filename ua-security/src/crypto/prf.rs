@@ -1,5 +1,5 @@
 use hmac::{Hmac, KeyInit, Mac};
-use crate::sha2::Sha256;
+use sha2::Sha256;
 
 type HmacSha256 = Hmac<Sha256>;
 /// P_SHA256 (RFC 5246 §5) writting in place

@@ -144,7 +144,6 @@ pub struct Security {
     /// By default, no explicit mode is set.
     pub explicit_mode: Option<ua::MessageSecurityMode>,
 
-    #[cfg(feature = "crypto")]
     /// The client application certificate to use for the connection.
     /// Can be empty for connections without security (the default).
     ///
@@ -156,7 +155,6 @@ pub struct Security {
     /// (this is not checked locally, but expected to be checked by the server during the handshake)
     pub certificate: Vec<u8>,
 
-    #[cfg(feature = "crypto")]
     /// The client application private key to use for the connection.
     /// Can be empty for connections without security (the default).
     ///
@@ -166,33 +164,22 @@ pub struct Security {
     /// The key must correspond to the public key of the certificate provided in the `certificate` field.
     pub private_key: Vec<u8>,
 
-    #[cfg(feature = "crypto")]
     /// The Public Key Infracstructure (PKI) store configuration used to initialize the trust chain for certificate validation and revocation checking.
     ///
     /// This field is mandatory for secure connections.
-    pub pki_store: Option<ua_crypto::pki::StoreConfig>,
+    ///
+    /// This is work-in-progress and will be replaced by an actual PKI store configuration.
+    pub pki_store: Option<()>,
 }
 
 impl std::fmt::Debug for Security {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut fmt = f.debug_struct("Security");
-        
-        fmt.field("explicit_mode", &self.explicit_mode);
-
-        #[cfg(feature = "crypto")]
-        {
-            fmt.field(
-                "certificate",
-                &format_args!("{} bytes", self.certificate.len()),
-            )
-            .field(
-                "private_key",
-                &format_args!("{} bytes", self.private_key.len()),
-            )
-            .field("pki_store", &self.pki_store);
-        }
-
-        fmt.finish()
+        f.debug_struct("Security")
+            .field("explicit_mode", &self.explicit_mode)
+            .field( "certificate", &format_args!("{} bytes", self.certificate.len()))
+            .field("private_key", &format_args!("{} bytes", self.private_key.len()))
+            .field("pki_store", &self.pki_store)
+            .finish()
     }
 }
 
@@ -221,11 +208,8 @@ impl Default for Security {
     fn default() -> Self {
         Self {
             explicit_mode: None,
-            #[cfg(feature = "crypto")]
             certificate: Vec::new(),
-            #[cfg(feature = "crypto")]
             private_key: Vec::new(),
-            #[cfg(feature = "crypto")]
             pki_store: None,
         }
     }

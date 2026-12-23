@@ -98,8 +98,7 @@ where
         config: Arc<Config>,
         send: S,
         recv: R,
-        security_policy: ua_core::SecurityPolicy,
-        security_mode: ua::MessageSecurityMode,
+        endpoint: ua::EndpointDescription,
     ) -> Result<Self, ua::StatusCode> {
         let decoding_ctx = binary::DecodingCtx::default();
         let mut send = SendChunk::new(send, 8192);
@@ -133,8 +132,8 @@ where
             recv,
             send_pool,
             recv_pool.clone(),
-            Arc::new(security_policy),
-            security_mode,
+            config.clone(),
+            endpoint,
             1,
         )
         .await?;
@@ -436,7 +435,8 @@ mod tests {
     use std::time::Duration;
 
     use ua_core::transport::RecvData;
-    use ua_core::{SecurityPolicy, uasc};
+    use ua_core::uasc;
+    use ua_security::SecurityPolicy;
 
     use super::*;
 
@@ -537,8 +537,9 @@ mod tests {
                     256,
                 ),
                 pool.clone(),
-                Arc::new(SecurityPolicy::None),
+                SecurityPolicy::None,
                 ua::MessageSecurityMode::None,
+                Arc::new(Default::default()),
             );
             let task = tokio::spawn(run_secure_channel_recv(recv, pool, cmd_rx, error_tx));
             let (first_tx, mut first_rx) = oneshot::channel();
@@ -617,8 +618,9 @@ mod tests {
                     256,
                 ),
                 pool.clone(),
-                Arc::new(SecurityPolicy::None),
+                SecurityPolicy::None,
                 ua::MessageSecurityMode::None,
+                Arc::new(Default::default()),
             );
             let task = tokio::spawn(run_secure_channel_recv(recv, pool, cmd_rx, error_tx));
 
@@ -733,8 +735,9 @@ mod tests {
                     128,
                 ),
                 pool.clone(),
-                Arc::new(SecurityPolicy::None),
+                SecurityPolicy::None,
                 ua::MessageSecurityMode::None,
+                Arc::new(Default::default()),
             );
             let task = tokio::spawn(run_secure_channel_recv(recv, pool, cmd_rx, error_tx));
 
@@ -783,8 +786,9 @@ mod tests {
                     128,
                 ),
                 pool.clone(),
-                Arc::new(SecurityPolicy::None),
+                SecurityPolicy::None,
                 ua::MessageSecurityMode::None,
+                Arc::new(Default::default()),
             );
             let task = tokio::spawn(run_secure_channel_recv(recv, pool, cmd_rx, error_tx));
             let (first_tx, first_rx) = oneshot::channel();
@@ -827,8 +831,9 @@ mod tests {
                     128,
                 ),
                 pool.clone(),
-                Arc::new(SecurityPolicy::None),
+                SecurityPolicy::None,
                 ua::MessageSecurityMode::None,
+                Arc::new(Default::default()),
             );
             let task = tokio::spawn(run_secure_channel_recv(recv, pool, cmd_rx, error_tx));
 
@@ -878,8 +883,9 @@ mod tests {
                 128,
             ),
             pool.clone(),
-            Arc::new(SecurityPolicy::None),
+            SecurityPolicy::None,
             ua::MessageSecurityMode::None,
+            Arc::new(Default::default()),
         );
 
         run_secure_channel_recv(recv, pool, cmd_rx, error_tx).await;
@@ -910,14 +916,16 @@ mod tests {
                 128,
             ),
             pool.clone(),
-            Arc::new(SecurityPolicy::None),
+            SecurityPolicy::None,
             ua::MessageSecurityMode::None,
+            Arc::new(Default::default()),
         );
         let sc_send = secure_channel::SendHalf::new(
             SendChunk::new(NeverSend, 128),
             pool.clone(),
-            Arc::new(SecurityPolicy::None),
+            SecurityPolicy::None,
             ua::MessageSecurityMode::None,
+            Arc::new(Default::default()),
         );
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
