@@ -120,10 +120,14 @@ impl Client {
         )
         .await?;
 
+        let state = super::State {
+            session: None,
+        };
+
         Ok(Self {
             inner: Arc::new(ClientInner {
                 config,
-                state: RwLock::new(Default::default()),
+                state: RwLock::new(state),
                 stack: ClientStack::TcpUascBinary(stack),
             }),
         })

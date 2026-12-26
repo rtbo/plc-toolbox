@@ -5,8 +5,9 @@ mod basic256sha256;
 pub use basic256sha256::Basic256Sha256;
 use ua_core::{encoding::binary, ua};
 
+use crate::crypto;
+
 use super::{AsymKeys, SymKeys};
-use rand::Rng;
 
 impl AsymKeys {
     fn rsa_priv_key(&self) -> &rsa::PrivateKey {
@@ -78,8 +79,8 @@ pub trait SymEncryptionAlgo {
 pub trait Algorithms: Sized {
     const URI: &'static str;
 
-    /// The length of the nonce in bytes
-    const NONCE_LEN: usize;
+    /// The length of the secure channel nonce in bytes
+    const SECURE_CHANNEL_NONCE_LEN: usize;
 
     type AsymEncryption: AsymEncryptionAlgo;
     type AsymSignature: AsymSignatureAlgo;
@@ -101,11 +102,8 @@ pub trait Algorithms: Sized {
 
     // PROVIDED FUNCTIONS //
 
-    fn nonce() -> Vec<u8> {
-        let mut nonce = vec![0u8; Self::NONCE_LEN];
-        let mut rng = rand::rng();
-        rng.fill_bytes(&mut nonce);
-        nonce
+    fn secure_channel_nonce() -> Vec<u8> {
+        crypto::nonce(Self::SECURE_CHANNEL_NONCE_LEN)
     }
 
     fn sym_keys(secret: &[u8], seed: &[u8]) -> SymKeys {

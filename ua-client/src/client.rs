@@ -3,12 +3,14 @@ use std::sync::Arc;
 use tokio::net;
 use tokio::sync::RwLock;
 use ua_core::{ns0, ua};
+use ua_security::SecurityPolicy;
 
-use crate::{Config, config, uasc_binary};
+use crate::{Config, uasc_binary};
 
 mod connection;
 mod discovery;
 mod requests;
+mod session;
 
 /// An OPC/UA client.
 ///
@@ -81,43 +83,6 @@ impl Client {
         &(*self.inner).stack
     }
 
-    async fn open_session(&self, session: &config::Session) -> Result<(), ua::StatusCode> {
-        let config = self.config();
-        let timeout = config.timeout.request;
-        let application_uri = config.application_uri.clone();
-
-        let req = ua::CreateSessionRequest {
-            request_header: requests::req_header(timeout),
-            session_name: session.name.as_ref().cloned().unwrap_or_default(),
-            client_description: ua::ApplicationDescription {
-                application_uri,
-                application_type: ua::ApplicationType::Client,
-                ..Default::default()
-            },
-            requested_session_timeout: session.timeout as f64,
-            ..Default::default()
-        };
-
-        let resp = self.send_request_inner(req).await?;
-
-        let auth_token = resp.authentication_token;
-
-        let req = ua::ActivateSessionRequest {
-            request_header: requests::auth_req_header(auth_token.clone(), timeout),
-            ..Default::default()
-        };
-        let resp = self.send_request_inner(req).await?;
-
-        let session = SessionState {
-            auth_token,
-            _timeout: session.timeout,
-            _server_nonce: resp.server_nonce,
-        };
-        let mut state = self.inner.state.write().await;
-        state.session = Some(session);
-        Ok(())
-    }
-
     async fn read_ns_array(&self) -> Result<Vec<String>, ua::StatusCode> {
         let req = ua::ReadRequest {
             request_header: self.auth_req_header().await?,
@@ -148,15 +113,8 @@ impl Client {
 }
 
 #[derive(Debug, Default)]
-struct SessionState {
-    auth_token: ua::NodeId,
-    _timeout: u32,
-    _server_nonce: Vec<u8>,
-}
-
-#[derive(Debug, Default)]
 struct State {
-    session: Option<SessionState>,
+    session: Option<session::State>,
 }
 
 #[derive(Debug)]
@@ -169,4 +127,30 @@ struct ClientInner {
 #[derive(Debug)]
 enum ClientStack {
     TcpUascBinary(uasc_binary::Client<net::tcp::OwnedWriteHalf, net::tcp::OwnedReadHalf>),
+}
+
+impl ClientStack {
+    fn security_policy(&self) -> SecurityPolicy {
+        match self {
+            ClientStack::TcpUascBinary(inner) => inner.security_policy(),
+        }
+    }
+
+    fn local_certificate(&self) -> &[u8] {
+        match self {
+            ClientStack::TcpUascBinary(inner) => inner.local_certificate(),
+        }
+    }
+
+    fn remote_certificate(&self) -> &[u8] {
+        match self {
+            ClientStack::TcpUascBinary(inner) => inner.remote_certificate(),
+        }
+    }
+
+    fn asym_keys(&self) -> &ua_security::AsymKeys {
+        match self {
+            ClientStack::TcpUascBinary(inner) => inner.asym_keys(),
+        }
+    }
 }

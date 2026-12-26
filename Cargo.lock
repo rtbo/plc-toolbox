@@ -4480,6 +4480,7 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "cbc",
+ "digest 0.11.3",
  "hmac",
  "rand",
  "rsa",

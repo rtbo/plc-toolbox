@@ -7,6 +7,8 @@ use ua_core::{encoding::binary, ua};
 
 #[cfg(feature = "crypto")]
 use crate::algos::{Algorithms, AsymSignatureAlgo, SymSignatureAlgo};
+#[cfg(feature = "crypto")]
+use crate::crypto::{AsymVerify, AsymSign};
 
 pub const NONE_POLICY_URI: &str = "http://opcfoundation.org/UA/SecurityPolicy#None";
 
@@ -47,6 +49,7 @@ pub fn policies_compatible_with_certificate(certificate: &[u8]) -> &'static [&'s
     }
 }
 
+/// A simple private key wrapper that can be cloned and debugged without exposing the key material.
 #[derive(Clone, PartialEq, Default)]
 pub struct PrivKey(Vec<u8>);
 
@@ -109,8 +112,16 @@ pub struct SymKeys {
 }
 
 /// Security Policy implementation
-#[derive(Debug, Clone)]
+/// 
+/// This enum represents the security policies supported by the client. 
+/// It provides methods for generating nonces, asymmetric and symmetric keys, 
+/// and performing cryptographic operations based on the selected policy.
+/// 
+/// By itself, it carries no state and can be copied/cloned without cost.
+/// The stateful parts (keys, nonces, etc.) are managed separately and passed to the relevant methods.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
 pub enum SecurityPolicy {
+    #[default]
     None,
     #[cfg(feature = "crypto")]
     Basic256Sha256,
@@ -125,6 +136,10 @@ impl SecurityPolicy {
         }
     }
 
+    pub fn is_none(&self) -> bool {
+        matches!(self, SecurityPolicy::None)
+    }
+
     pub fn uri(&self) -> &'static str {
         match self {
             SecurityPolicy::None => NONE_POLICY_URI,
@@ -133,11 +148,101 @@ impl SecurityPolicy {
         }
     }
 
-    pub fn nonce(&self) -> Vec<u8> {
+    pub fn asym_signature_uri(&self) -> Option<&'static str> {
+        match self {
+            SecurityPolicy::None => None,
+            #[cfg(feature = "crypto")]
+            SecurityPolicy::Basic256Sha256 => Some(<algos::Basic256Sha256 as Algorithms>::AsymSignature::URI),
+        }
+    }
+
+    /// Returns a nonce for general use (e.g., for session authentication) 
+    /// 
+    /// Will be empty for `SecurityPolicy::None`, and a random nonce of specified length for other policies.
+    pub fn nonce(&self, len: usize) -> Vec<u8> {
+        match self {
+            SecurityPolicy::None => Vec::new(),
+            #[cfg(feature = "crypto")]
+            _ => crypto::nonce(len),
+        }
+    }
+
+    /// Validate a signature for session authentication.
+    pub fn validate_session_data_signature(&self, asym_keys: &AsymKeys, signature: &ua::SignatureData, msg_parts: &[&[u8]]) -> bool {
+        match self {
+            SecurityPolicy::None => true,
+            #[cfg(feature = "crypto")]
+            _ => {
+                let algo_uri = if signature.algorithm.is_empty() {
+                    self.asym_signature_uri().unwrap_or_default()
+                } else {
+                    &signature.algorithm
+                };
+                match algo_uri {
+                    crypto::rsa::RSA_PKCS1V15_SHA256_URI => {
+                        Self::validate_session_data_signature_algo::<crypto::rsa::RsaPkcs1v15Verify<sha2::Sha256>>(
+                            asym_keys,
+                            &signature.signature,
+                            msg_parts,
+                        )
+                    }
+                    _ => {
+                        todo!("Error Handling")
+                    }
+                }
+            }
+        } 
+    }
+
+    #[cfg(feature = "crypto")]
+    fn validate_session_data_signature_algo<A: AsymVerify>(asym_keys: &AsymKeys, signature: &[u8], msg_parts: &[&[u8]]) -> bool {
+        let mut verifier = A::new(asym_keys);
+        for part in msg_parts {
+            verifier.add_data(part);
+        }
+        verifier.verify(signature)
+    }
+
+    pub fn sign_session_data(&self, asym_keys: &AsymKeys, msg_parts: &[&[u8]]) -> ua::SignatureData {
+        match self {
+            SecurityPolicy::None => ua::SignatureData {
+                algorithm: String::new(),
+                signature: Vec::new(),
+            },
+            #[cfg(feature = "crypto")]
+            _ => {
+                let algo_uri = self.asym_signature_uri().unwrap_or_default();
+                let signature = match algo_uri {
+                    crypto::rsa::RSA_PKCS1V15_SHA256_URI => {
+                        Self::sign_session_data_algo::<crypto::rsa::RsaPkcs1v15Sign<sha2::Sha256>>(asym_keys, msg_parts)
+                    }
+                    _ => {
+                        todo!("Error Handling")
+                    }
+                };
+                ua::SignatureData {
+                    algorithm: algo_uri.to_string(),
+                    signature,
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "crypto")]
+    fn sign_session_data_algo<A: AsymSign>(asym_keys: &AsymKeys, msg_parts: &[&[u8]]) -> Vec<u8> {
+        let mut signer = A::new(asym_keys);
+        for part in msg_parts {
+            signer.add_data(part);
+        }
+        signer.sign()
+    }
+
+    /// Returns a nonce for secure channel establishment
+    pub fn secure_channel_nonce(&self) -> Vec<u8> {
         match self {
             Self::None => Vec::new(),
             #[cfg(feature = "crypto")]
-            Self::Basic256Sha256 => algos::Basic256Sha256::nonce(),
+            Self::Basic256Sha256 => algos::Basic256Sha256::secure_channel_nonce(),
         }
     }
 

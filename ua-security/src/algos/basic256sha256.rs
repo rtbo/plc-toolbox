@@ -96,7 +96,7 @@ impl super::SymEncryptionAlgo for Aes256Cbc {
         debug_assert_eq!(key.len(), 32);
         debug_assert_eq!(iv.len(), Self::BLOCK_LEN);
         debug_assert_eq!(message.len() % Self::BLOCK_LEN, 0);
-        
+
         let cipher = Aes256CbcDec::new_from_slices(key, iv)
             .expect("AES256-CBC key and IV must have valid lengths");
         cipher
@@ -142,8 +142,8 @@ pub struct Basic256Sha256;
 impl super::Algorithms for Basic256Sha256 {
     const URI: &'static str = crate::BASIC256_SHA256_POLICY_URI;
 
-    const NONCE_LEN: usize = 32;
-    
+    const SECURE_CHANNEL_NONCE_LEN: usize = 32;
+
     type AsymEncryption = RsaOaep;
     type AsymSignature = RsaSha256;
 
@@ -152,7 +152,7 @@ impl super::Algorithms for Basic256Sha256 {
         let remote_pub_key = crypto::rsa::public_key_from_der_cert(&remote_certificate).unwrap();
         crate::AsymKeys::Rsa { priv_key, remote_pub_key }
     }
-    
+
     const SIGNATURE_KEY_LEN: usize = 32;
     const ENCRYPTION_KEY_LEN: usize = 32;
     const IV_LEN: usize = 16;

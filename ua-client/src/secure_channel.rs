@@ -8,9 +8,9 @@ use ua_security::SecurityPolicy;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AsymContext {
-    local_certificate: Vec<u8>,
-    remote_certificate: Vec<u8>,
-    keys: ua_security::AsymKeys,
+    pub(crate) local_certificate: Vec<u8>,
+    pub(crate) remote_certificate: Vec<u8>,
+    pub(crate) keys: ua_security::AsymKeys,
 }
 
 pub async fn open<S, R>(
@@ -18,25 +18,15 @@ pub async fn open<S, R>(
     recv: RecvChunk<R>,
     send_pool: Arc<BufferPool>,
     recv_pool: Arc<BufferPool>,
-    config: Arc<crate::Config>,
-    endpoint: ua::EndpointDescription,
+    security_policy: SecurityPolicy,
+    security_mode: ua::MessageSecurityMode,
+    asym_context: Arc<AsymContext>,
     request_id: u32,
 ) -> Result<(SendHalf<S>, RecvHalf<R>), ua::StatusCode>
 where
     S: transport::SendData + Send,
     R: transport::RecvData + Send,
 {
-    let security_policy = ua_security::SecurityPolicy::new(&endpoint.security_policy_uri);
-    let security_mode = endpoint.security_mode;
-
-    let asym_keys =
-        security_policy.asym_keys(&config.security.private_key, &endpoint.server_certificate);
-
-    let asym_context = Arc::new(AsymContext {
-        local_certificate: config.security.certificate.clone(),
-        remote_certificate: endpoint.server_certificate,
-        keys: asym_keys,
-    });
 
     let mut send_half = SendHalf::new(
         send,
@@ -61,7 +51,7 @@ where
         client_protocol_version: 0,
         security_mode,
         request_type: ua::SecurityTokenRequestType::Issue,
-        client_nonce: security_policy.nonce(),
+        client_nonce: security_policy.secure_channel_nonce(),
         requested_lifetime: 60000,
     };
 

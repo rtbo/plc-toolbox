@@ -10,6 +10,7 @@ use ua_core::encoding::{self, BinaryEncodingId, Ns0BinaryEncodingId};
 use ua_core::transport::{self, RecvChunk, SendChunk};
 use ua_core::uacp::{self, Msg};
 use ua_core::{BufferPool, ua, uasc};
+use ua_security::SecurityPolicy;
 
 use crate::smallmap::SmallMap;
 use crate::{Config, config, secure_channel};
@@ -69,6 +70,8 @@ struct Conn<S, R> {
 pub struct Client<S, R> {
     conn: Mutex<Option<Conn<S, R>>>,
     _config: Arc<Config>,
+    security_policy: SecurityPolicy,
+    asym_context: Arc<secure_channel::AsymContext>,
     decoding_ctx: RwLock<binary::DecodingCtx>,
     ns_array: RwLock<Vec<String>>,
     tx: mpsc::UnboundedSender<RecvCommand>,
@@ -116,6 +119,17 @@ where
 
         send.adjust_remote_buffer_size(negotiated_buffer_config.send_size);
         recv.adjust_buffer_size(negotiated_buffer_config.recv_size);
+        
+        let security_policy = ua_security::SecurityPolicy::new(&endpoint.security_policy_uri);
+    
+        let asym_keys =
+            security_policy.asym_keys(&config.security.private_key, &endpoint.server_certificate);
+    
+        let asym_context = Arc::new(secure_channel::AsymContext {
+            local_certificate: config.security.certificate.clone(),
+            remote_certificate: endpoint.server_certificate,
+            keys: asym_keys,
+        });
 
         let (send_pool, recv_pool) =
             if negotiated_buffer_config.send_size == negotiated_buffer_config.recv_size {
@@ -132,8 +146,9 @@ where
             recv,
             send_pool,
             recv_pool.clone(),
-            config.clone(),
-            endpoint,
+            security_policy.clone(),
+            endpoint.security_mode,
+            asym_context.clone(),
             1,
         )
         .await?;
@@ -157,12 +172,30 @@ where
         Ok(Self {
             conn: Mutex::new(Some(conn)),
             _config: config,
+            security_policy,
+            asym_context,
             decoding_ctx: RwLock::new(decoding_ctx),
             ns_array: RwLock::new(Vec::new()),
             tx,
             recv_error,
             recv_pool,
         })
+    }
+
+    pub fn security_policy(&self) -> SecurityPolicy {
+        self.security_policy
+    }
+
+    pub fn local_certificate(&self) -> &[u8] {
+        &self.asym_context.local_certificate
+    }
+
+    pub fn remote_certificate(&self) -> &[u8] {
+        &self.asym_context.remote_certificate
+    }
+
+    pub fn asym_keys(&self) -> &ua_security::AsymKeys {
+        &self.asym_context.keys
     }
 
     /// Send the CloseSecureChannel request to the server,
@@ -941,6 +974,8 @@ mod tests {
                 )),
             })),
             _config,
+            security_policy: ua_security::SecurityPolicy::None,
+            asym_context: Arc::new(Default::default()),
             decoding_ctx: RwLock::new(binary::DecodingCtx::default()),
             ns_array: RwLock::new(Vec::new()),
             tx: cmd_tx,
