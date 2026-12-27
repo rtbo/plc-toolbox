@@ -65,7 +65,7 @@ pub fn expand_struct(
     let expanded = quote! {
         #[automatically_derived]
         impl #impl_generics ::ua_core::encoding::binary::Decode for #name #ty_generics #where_clause {
-            fn decode(buf: &mut ::ua_core::encoding::binary::Buffer, ctx: &::ua_core::encoding::binary::DecodingCtx) -> Result<Self, ::ua_core::ua::StatusCode> {
+            fn decode(buf: &mut ::ua_core::encoding::binary::Buffer, ctx: &::ua_core::encoding::binary::DecodingCtx) -> Result<Self, ::ua_core::encoding::binary::DecodingError> {
                 Ok(Self {
                     #(#decode_fields),*
                 })
@@ -125,10 +125,10 @@ fn expand_enum(
         impl #impl_generics ::ua_core::encoding::binary::Decode for #name #ty_generics #where_clause {
             fn decode(buf: &mut ::ua_core::encoding::binary::Buffer,
                 ctx: &::ua_core::encoding::binary::DecodingCtx,
-            ) -> Result<Self, ::ua_core::ua::StatusCode> {
+            ) -> Result<Self, ::ua_core::encoding::binary::DecodingError> {
                 let value = <#repr_type as ::ua_core::encoding::binary::Decode>::decode(buf, ctx)?;
                 Self::#from_fn_name(value)
-                    .ok_or_else(|| ::ua_core::ua::StatusCode::BadDecodingError)
+                    .ok_or_else(|| ::ua_core::encoding::binary::DecodingError::InvalidData(Some(format!("unknown {}: \"{}\"", stringify!(#name), value))))
             }
         }
     })

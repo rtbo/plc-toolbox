@@ -1,7 +1,6 @@
 use std::fmt;
 
 use crate::encoding::binary;
-use crate::ua;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Guid {
@@ -123,7 +122,7 @@ impl binary::Decode for Guid {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         binary::check_remaining(buf, 16)?;
         let data1 = buf.get_u32();
         let data2 = buf.get_u16();

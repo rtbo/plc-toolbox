@@ -1,6 +1,5 @@
 
 use crate::encoding::binary;
-use crate::ua;
 
 /// OPC/UA DateTime: number of 100ns intervals since 1601-01-01T00:00:00Z.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -25,9 +24,9 @@ impl binary::Encode for DateTime {
 
 impl binary::Decode for DateTime {
     fn decode(
-        buf: &mut crate::encoding::binary::Buffer,
+        buf: &mut binary::Buffer,
         _ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         binary::check_remaining(buf, 8)?;
         Ok(DateTime::from_timestamp(buf.get_i64()))
     }

@@ -132,7 +132,7 @@ impl binary::Decode for Variant {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         let encoded_mask = buf.get_u8();
         let builtin_typeid = encoded_mask & 0x3F;
         let is_array = (encoded_mask & 0x80) != 0;
@@ -283,7 +283,10 @@ impl binary::Decode for Variant {
                 buf,
                 ctx,
             )?))),
-            _ => Err(ua::StatusCode::BadDecodingError),
+            _ => Err(binary::DecodingError::InvalidData(Some(format!(
+                "Unknown builtin type id: {}",
+                builtin_typeid
+            )))),
         }
     }
 }
@@ -328,7 +331,7 @@ fn decode_value<T: binary::Decode>(
     has_multidim: bool,
     buf: &mut binary::Buffer,
     ctx: &binary::DecodingCtx,
-) -> Result<Value<T>, ua::StatusCode> {
+) -> Result<Value<T>, binary::DecodingError> {
     match (is_array, has_multidim) {
         (true, true) => {
             let values: Vec<T> = binary::Decode::decode(buf, ctx)?;
@@ -340,7 +343,9 @@ fn decode_value<T: binary::Decode>(
             Ok(Value::Array(values))
         }
         (false, true) => {
-            return Err(ua::StatusCode::BadDecodingError);
+            return Err(binary::DecodingError::InvalidData(Some(
+                "Multi-dimensional array without array flag".to_string(),
+            )));
         }
         (false, false) => {
             let value: T = binary::Decode::decode(buf, ctx)?;

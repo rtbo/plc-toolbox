@@ -13,7 +13,7 @@ pub(crate) enum StackConnection {
 }
 
 impl Client {
-    pub(super) async fn connect_inner(config: Arc<Config>) -> Result<Self, ua::StatusCode> {
+    pub(super) async fn connect_inner(config: Arc<Config>) -> Result<Self, crate::Error> {
         let endpoint = match &config.discovery {
             config::Discovery::Cached => {
                 let cached = Self::discovery_cache_read(&config.endpoint_url).await;
@@ -21,9 +21,7 @@ impl Client {
                     Some(endpoints) => endpoints,
                     None => {
                         let endpoints = Self::discover_endpoints(config.clone()).await?;
-                        Self::discovery_cache_write(&config.endpoint_url, &endpoints)
-                            .await
-                            .map_err(|_| ua::StatusCode::BadUnexpectedError)?;
+                        Self::discovery_cache_write(&config.endpoint_url, &endpoints).await?;
                         endpoints
                     }
                 };
@@ -82,7 +80,7 @@ impl Client {
             .collect::<Vec<_>>();
 
         // Sort by security level, descending (more secure modes first)
-        // If security_mode is open, advantage is given to SignAndEncrypt, then Sign 
+        // If security_mode is open, advantage is given to SignAndEncrypt, then Sign
         compatible_endpoints.sort_by_key(|e| {
             std::cmp::Reverse(e.security_level as u32 * 10 + e.security_mode as u32)
         });
@@ -94,9 +92,9 @@ impl Client {
         config: Arc<Config>,
         endpoint: ua::EndpointDescription,
         conn: Option<(String, StackConnection)>,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, crate::Error> {
         if !endpoint.endpoint_url.starts_with("opc.tcp://") {
-            return Err(ua::StatusCode::BadInvalidArgument);
+            return Err(ua::StatusCode::BadInvalidArgument.into());
         }
         let stream = match conn {
             Some((url, StackConnection::TcpUascBinary(stream))) if url == endpoint.endpoint_url => {
@@ -104,25 +102,16 @@ impl Client {
             }
             _ => {
                 let url = &endpoint.endpoint_url["opc.tcp://".len()..];
-                tokio::net::TcpStream::connect(url)
-                    .await
-                    .map_err(|_| ua::StatusCode::BadConnectionRejected)?
+                tokio::net::TcpStream::connect(url).await?
             }
         };
 
         let (read_half, write_half) = stream.into_split();
 
-        let stack = uasc_binary::Client::connect(
-            config.clone(),
-            write_half,
-            read_half,
-            endpoint,
-        )
-        .await?;
+        let stack =
+            uasc_binary::Client::connect(config.clone(), write_half, read_half, endpoint).await?;
 
-        let state = super::State {
-            session: None,
-        };
+        let state = super::State { session: None };
 
         Ok(Self {
             inner: Arc::new(ClientInner {
@@ -135,7 +124,7 @@ impl Client {
 
     /// Close the current conversation with the server and return the underlying connection.
     /// This can be used to open a different secure channel on the same connection.
-    pub(super) async fn close_inner(self) -> Result<StackConnection, ua::StatusCode> {
+    pub(super) async fn close_inner(self) -> Result<StackConnection, crate::Error> {
         match self.stack() {
             ClientStack::TcpUascBinary(inner) => {
                 let (write_half, read_half) = inner.close().await?;

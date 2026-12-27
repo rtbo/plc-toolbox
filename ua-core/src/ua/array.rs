@@ -1,5 +1,4 @@
 use crate::encoding::binary;
-use crate::ua;
 
 impl<T> binary::Encode for &[T]
 where
@@ -74,6 +73,17 @@ where
     }
 }
 
+fn check_len(len: i32) -> Result<(), binary::DecodingError> {
+    if len < -1 {
+        Err(binary::DecodingError::InvalidData(Some(format!(
+            "array length of {} bytes",
+            len
+        ))))
+    } else {
+        Ok(())
+    }
+}
+
 impl<T> binary::Decode for Vec<T>
 where
     T: binary::Decode,
@@ -81,15 +91,13 @@ where
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         binary::check_remaining(buf, 4)?;
         let len = buf.get_i32();
         if len == -1 {
             return Ok(Vec::new());
         }
-        if len < 0 {
-            return Err(ua::StatusCode::BadDecodingError);
-        }
+        check_len(len)?;
         T::decode_vec(buf, len as usize, ctx)
     }
 }
@@ -101,15 +109,13 @@ where
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         binary::check_remaining(buf, 4)?;
         let len = buf.get_i32();
         if len == -1 {
             return Ok(None);
         }
-        if len < 0 {
-            return Err(ua::StatusCode::BadDecodingError);
-        }
+        check_len(len)?;
         let vec = T::decode_vec(buf, len as usize, ctx)?;
         Ok(Some(vec))
     }

@@ -1,6 +1,5 @@
 
 use crate::encoding::binary;
-use crate::ua;
 
 pub type Float = f32;
 
@@ -22,7 +21,7 @@ impl binary::Decode for Float {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         binary::check_remaining(buf, 4)?;
         let val = buf.get_f32();
         Ok(val)

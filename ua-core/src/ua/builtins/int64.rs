@@ -1,6 +1,5 @@
 
 use crate::encoding::binary;
-use crate::ua;
 
 pub type Int64 = i64;
 
@@ -22,7 +21,7 @@ impl binary::Decode for Int64 {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         binary::check_remaining(buf, 8)?;
         let val = buf.get_i64();
         Ok(val)

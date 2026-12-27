@@ -437,7 +437,7 @@ where
             ?;
         self.cg.define_block(
             &format!(
-                "pub fn decode_binary_value(chunk: &mut binary::Buffer, binary_type_id: u32, ctx: &binary::DecodingCtx) -> Result<Option<Box<dyn {}::encoding::Value>>, ua::StatusCode> ",
+                "pub fn decode_binary_value(chunk: &mut binary::Buffer, binary_type_id: u32, ctx: &binary::DecodingCtx) -> Result<Option<Box<dyn {}::encoding::Value>>, binary::DecodingError> ",
                 core
             ),
             |cg| {

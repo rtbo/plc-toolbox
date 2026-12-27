@@ -200,7 +200,7 @@ impl binary::Decode for NodeId {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         let (nodeid, _) = nodeid_decode(buf, ctx)?;
         Ok(nodeid)
     }
@@ -254,7 +254,7 @@ pub(super) fn nodeid_encode(node_id: &NodeId, buf: &mut binary::Buffer, flags: u
 pub(super) fn nodeid_decode(
     buf: &mut crate::encoding::binary::Buffer,
     ctx: &binary::DecodingCtx,
-) -> Result<(NodeId, u8), ua::StatusCode> {
+) -> Result<(NodeId, u8), binary::DecodingError> {
     binary::check_remaining(buf, 1)?;
     let type_byte = buf.get_u8();
     let flags = type_byte & 0xF0;
@@ -296,7 +296,9 @@ pub(super) fn nodeid_decode(
             let identifier = Vec::<u8>::decode(buf, ctx)?;
             Ok((NodeId::Opaque(namespace_index, identifier), flags))
         }
-        _ => Err(ua::StatusCode::BadDecodingError),
+        byte => Err(binary::DecodingError::InvalidData(Some(format!(
+            "invalid node-id type: {byte:02x}"
+        )))),
     }
 }
 
@@ -367,12 +369,10 @@ mod tests {
             id.encode(&mut buf);
             for len in 0..buf.readable_len() {
                 let mut truncated = binary::Buffer::from(&buf.readable()[..len]);
+                let nid_res = NodeId::decode(&mut truncated, &ctx);
                 assert!(
-                    matches!(
-                        NodeId::decode(&mut truncated, &ctx),
-                        Err(ua::StatusCode::BadDecodingError)
-                    ),
-                    "truncated {id:?} at {len}"
+                    matches!(nid_res, Err(binary::DecodingError::UnexpectedEof)),
+                    "truncated {id:?} at {len} ({nid_res:?})"
                 );
             }
             let mut full_buf = buf.clone();

@@ -22,7 +22,7 @@ impl config::Buffer {
         send: &mut SendChunk<S>,
         recv: &mut RecvChunk<R>,
         decoding_ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, crate::Error> {
         let mut buf = binary::Buffer::with_size(8192);
 
         let hello = uacp::Hello {
@@ -43,7 +43,7 @@ impl config::Buffer {
         let srv_ack = uacp::Acknowledge::msg_decode(&mut buf, decoding_ctx)?;
 
         if srv_ack.protocol_version != 0 {
-            return Err(ua::StatusCode::BadProtocolVersionUnsupported);
+            return Err(ua::StatusCode::BadProtocolVersionUnsupported.into());
         }
 
         Ok(Self {
@@ -75,7 +75,7 @@ pub struct Client<S, R> {
     decoding_ctx: RwLock<binary::DecodingCtx>,
     ns_array: RwLock<Vec<String>>,
     tx: mpsc::UnboundedSender<RecvCommand>,
-    recv_error: watch::Receiver<Option<ua::StatusCode>>,
+    recv_error: watch::Receiver<Option<crate::Error>>,
     recv_pool: Arc<BufferPool>,
 }
 
@@ -88,7 +88,7 @@ pub struct RecvResponse {
 
 #[derive(Debug)]
 enum RecvCommand {
-    GetResponse(u32, oneshot::Sender<Result<RecvResponse, ua::StatusCode>>),
+    GetResponse(u32, oneshot::Sender<Result<RecvResponse, crate::Error>>),
     Close(oneshot::Sender<()>),
 }
 
@@ -102,7 +102,7 @@ where
         send: S,
         recv: R,
         endpoint: ua::EndpointDescription,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, crate::Error> {
         let decoding_ctx = binary::DecodingCtx::default();
         let mut send = SendChunk::new(send, 8192);
         let mut recv = RecvChunk::new(recv, 8192);
@@ -119,12 +119,12 @@ where
 
         send.adjust_remote_buffer_size(negotiated_buffer_config.send_size);
         recv.adjust_buffer_size(negotiated_buffer_config.recv_size);
-        
+
         let security_policy = ua_security::SecurityPolicy::new(&endpoint.security_policy_uri);
-    
+
         let asym_keys =
             security_policy.asym_keys(&config.security.private_key, &endpoint.server_certificate);
-    
+
         let asym_context = Arc::new(secure_channel::AsymContext {
             local_certificate: config.security.certificate.clone(),
             remote_certificate: endpoint.server_certificate,
@@ -200,14 +200,14 @@ where
 
     /// Send the CloseSecureChannel request to the server,
     /// and return the two halves of the TCP socket.
-    pub async fn close(&self) -> Result<(S, R), ua::StatusCode> {
-        if let Some(err) = *self.recv_error.borrow() {
+    pub async fn close(&self) -> Result<(S, R), crate::Error> {
+        if let Some(err) = self.recv_error.borrow().clone() {
             return Err(err);
         }
 
         let mut conn = self.conn.lock().await;
 
-        let mut conn = conn.take().ok_or(ua::StatusCode::BadConnectionClosed)?;
+        let mut conn = conn.take().ok_or(crate::Error::ConnectionClosed)?;
 
         let request_id = conn.req_id;
 
@@ -228,8 +228,7 @@ where
         let _ = close_rx.await;
 
         let sc_recv = conn.sc_recv_join.await.map_err(|err| {
-            eprintln!("Failed to join secure channel receive task: {}", err);
-            ua::StatusCode::BadInternalError
+            crate::Error::Internal(format!("Failed to join secure channel receive task: {err}"))
         })?;
 
         let send = conn.sc_send.into_socket();
@@ -237,7 +236,7 @@ where
         Ok((send, recv))
     }
 
-    pub async fn get_ns_array(&self) -> Result<Vec<String>, ua::StatusCode> {
+    pub async fn get_ns_array(&self) -> Result<Vec<String>, crate::Error> {
         Ok(self.ns_array.read().await.clone())
     }
 
@@ -245,7 +244,7 @@ where
         *self.ns_array.write().await = ns_array;
     }
 
-    pub async fn send_request<Q>(&self, request: Q) -> Result<Q::Response, ua::StatusCode>
+    pub async fn send_request<Q>(&self, request: Q) -> Result<Q::Response, crate::Error>
     where
         Q: encoding::Request + binary::Encode + encoding::BinaryEncodingId + encoding::DataTypeId,
         Q::Response: binary::Decode + encoding::BinaryEncodingId,
@@ -260,11 +259,11 @@ where
         let req_id = {
             let mut conn = self.conn.lock().await;
 
-            if let Some(err) = *self.recv_error.borrow() {
+            if let Some(err) = self.recv_error.borrow().clone() {
                 return Err(err);
             }
 
-            let conn = conn.as_mut().ok_or(ua::StatusCode::BadConnectionClosed)?;
+            let conn = conn.as_mut().ok_or(crate::Error::ConnectionClosed)?;
 
             let req_id = conn.req_id;
 
@@ -282,20 +281,18 @@ where
         self.tx
             .send(RecvCommand::GetResponse(req_id, resp_tx))
             .map_err(|err| {
-                if let Some(status) = *self.recv_error.borrow() {
+                if let Some(status) = self.recv_error.borrow().clone() {
                     status
                 } else {
-                    eprintln!("Failed to register response: {}", err);
-                    ua::StatusCode::BadInternalError
+                    crate::Error::Internal(format!("Failed to register response: {err}"))
                 }
             })?;
 
         let resp = resp_rx.await.map_err(|err| {
-            if let Some(status) = *self.recv_error.borrow() {
+            if let Some(status) = self.recv_error.borrow().clone() {
                 status
             } else {
-                eprintln!("Failed to receive response: {}", err);
-                ua::StatusCode::BadInternalError
+                crate::Error::Internal(format!("Failed to receive response: {err}"))
             }
         })??;
 
@@ -309,12 +306,12 @@ where
             let result = match encoding {
                 ua::ServiceFault::BINARY_ENCODING_NODE_ID => {
                     let resp = ua::ServiceFault::decode(&mut buf, &decoding_ctx)?;
-                    Err(resp.response_header.service_result)
+                    Err(resp.response_header.service_result.into())
                 }
                 _ if encoding == Q::Response::binary_encoding_node_id(ns_index) => {
                     Ok(Q::Response::decode(&mut buf, &decoding_ctx)?)
                 }
-                _ => Err(ua::StatusCode::BadNodeIdInvalid),
+                _ => Err(ua::StatusCode::BadNodeIdInvalid.into()),
             };
 
             // We don't recycle buffers for multi-chunk responses because they are quite rare
@@ -328,7 +325,7 @@ where
             let mut buf = resp.buf;
             let error_msg = uasc::ErrorMsg::decode(&mut buf, &decoding_ctx)?;
             self.recv_pool.release(buf).await;
-            Err(error_msg.error_code)
+            Err(error_msg.error_code.into())
         }
     }
 
@@ -350,15 +347,15 @@ async fn run_secure_channel_recv<R>(
     mut recv_half: secure_channel::RecvHalf<R>,
     recv_pool: Arc<BufferPool>,
     mut rx: mpsc::UnboundedReceiver<RecvCommand>,
-    error_tx: watch::Sender<Option<ua::StatusCode>>,
+    error_tx: watch::Sender<Option<crate::Error>>,
 ) -> secure_channel::RecvHalf<R>
 where
     R: transport::RecvData + Send + 'static,
 {
-    let mut response_cache: SmallMap<u32, Result<RecvResponse, ua::StatusCode>> =
+    let mut response_cache: SmallMap<u32, Result<RecvResponse, crate::Error>> =
         SmallMap::with_capacity(8);
     let mut partial_responses: SmallMap<u32, binary::Buffer> = SmallMap::with_capacity(2);
-    let mut pending_requests: SmallMap<u32, oneshot::Sender<Result<RecvResponse, ua::StatusCode>>> =
+    let mut pending_requests: SmallMap<u32, oneshot::Sender<Result<RecvResponse, crate::Error>>> =
         SmallMap::with_capacity(8);
 
     'outer: loop {
@@ -446,13 +443,13 @@ where
                 }
             }
             Err(err) => {
-                error_tx.send_replace(Some(err));
+                error_tx.send_replace(Some(err.clone()));
                 rx.close();
                 for tx in pending_requests.into_values() {
-                    let _ = tx.send(Err(err));
+                    let _ = tx.send(Err(err.clone()));
                 }
                 while let Ok(RecvCommand::GetResponse(req_id, tx)) = rx.try_recv() {
-                    let result = response_cache.remove(&req_id).unwrap_or(Err(err));
+                    let result = response_cache.remove(&req_id).unwrap_or(Err(err.clone()));
                     let _ = tx.send(result);
                 }
                 recv_pool.release(buf).await;
@@ -494,6 +491,79 @@ mod tests {
 
     struct NeverSend;
 
+    struct HandshakeSend {
+        fail: bool,
+    }
+
+    impl transport::SendData for HandshakeSend {
+        async fn send_data(&mut self, _data: &binary::Buffer) -> Result<(), tokio::io::Error> {
+            if self.fail {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "send failed",
+                ))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    struct HandshakeRecv(Option<binary::Buffer>);
+
+    impl RecvData for HandshakeRecv {
+        async fn recv_data(&mut self, buf: &mut binary::Buffer) -> Result<usize, tokio::io::Error> {
+            Ok(self.0.take().map_or(0, |mut data| data.drain_bytes_to(buf)))
+        }
+    }
+
+    async fn handshake(
+        send_fails: bool,
+        response: Option<binary::Buffer>,
+    ) -> Result<config::Buffer, crate::Error> {
+        config::Buffer::default()
+            .hello_ack(
+                "opc.tcp://localhost:4840".to_owned(),
+                &mut SendChunk::new(HandshakeSend { fail: send_fails }, 8192),
+                &mut RecvChunk::new(HandshakeRecv(response), 8192),
+                &binary::DecodingCtx::default(),
+            )
+            .await
+    }
+
+    #[tokio::test]
+    async fn handshake_preserves_send_receive_and_decode_errors() {
+        let err = handshake(true, None).await.unwrap_err();
+        assert!(matches!(err, crate::Error::Send(inner)
+            if matches!(inner.as_ref(), transport::SendError::Io(err)
+                if err.kind() == std::io::ErrorKind::BrokenPipe)));
+
+        let server_error = uacp::Error::new(
+            ua::StatusCode::BadTcpEndpointUrlInvalid,
+            "unknown endpoint".to_owned(),
+        );
+        let mut buf = binary::Buffer::with_size(server_error.msg_encoded_len() as usize);
+        server_error.msg_encode(&mut buf);
+        let err = handshake(false, Some(buf)).await.unwrap_err();
+        assert!(matches!(err, crate::Error::Receive(inner)
+            if matches!(inner.as_ref(), transport::RecvError::Uacp(err) if err == &server_error)));
+
+        let mut buf = binary::Buffer::with_size(8);
+        buf.put_bytes(b"ACKF");
+        buf.put_u32(8);
+        let err = handshake(false, Some(buf)).await.unwrap_err();
+        assert!(matches!(err, crate::Error::Decode(inner)
+            if matches!(inner.as_ref(), binary::DecodingError::UnexpectedEof)));
+    }
+
+    fn is_unexpected_eof(error: &crate::Error) -> bool {
+        matches!(
+            error,
+            crate::Error::Receive(inner)
+                if matches!(inner.as_ref(), transport::RecvError::Io(err)
+                    if err.kind() == std::io::ErrorKind::UnexpectedEof)
+        )
+    }
+
     impl transport::SendData for NeverSend {
         async fn send_data(&mut self, _data: &binary::Buffer) -> Result<(), tokio::io::Error> {
             panic!("request was sent after receive failure");
@@ -503,7 +573,7 @@ mod tests {
     struct FailWithQueuedRequests {
         commands: mpsc::UnboundedSender<RecvCommand>,
         first_response: Option<binary::Buffer>,
-        responses: Vec<(u32, oneshot::Sender<Result<RecvResponse, ua::StatusCode>>)>,
+        responses: Vec<(u32, oneshot::Sender<Result<RecvResponse, crate::Error>>)>,
     }
 
     impl RecvData for FailWithQueuedRequests {
@@ -884,15 +954,14 @@ mod tests {
             assert!(resp.is_ok);
 
             drop(data_tx);
-            assert_eq!(
-                pending_rx.await.unwrap(),
-                Err(ua::StatusCode::BadConnectionClosed)
-            );
+            let err = pending_rx.await.unwrap().unwrap_err();
+            assert!(is_unexpected_eof(&err));
             task.await.unwrap();
-            assert_eq!(
-                *error_rx.borrow(),
-                Some(ua::StatusCode::BadConnectionClosed)
-            );
+            let shared = error_rx.borrow().clone().unwrap();
+            assert!(is_unexpected_eof(&shared));
+            assert!(matches!((&err, &shared),
+                (crate::Error::Receive(a), crate::Error::Receive(b)) if Arc::ptr_eq(a, b)
+            ));
             assert!(cmd_tx.is_closed());
         })
         .await
@@ -925,15 +994,16 @@ mod tests {
         let resp = response_rx1.await.unwrap().unwrap();
         assert_eq!(resp.buf.readable(), b"cached");
         assert!(resp.is_ok);
-        assert_eq!(
-            response_rx2.await.unwrap(),
-            Err(ua::StatusCode::BadConnectionClosed)
-        );
+        assert!(is_unexpected_eof(&response_rx2.await.unwrap().unwrap_err()));
     }
 
     #[tokio::test]
     async fn subsequent_request_returns_receive_failure_without_sending() {
-        let (error_tx, recv_error) = watch::channel(Some(ua::StatusCode::BadConnectionClosed));
+        let error = crate::Error::from(transport::RecvError::Io(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "connection lost",
+        )));
+        let (error_tx, recv_error) = watch::channel(Some(error));
         let pool = Arc::new(BufferPool::new(2, 128));
         let _config = Arc::new(crate::Config::default());
 
@@ -984,6 +1054,6 @@ mod tests {
         };
 
         let result = client.send_request(ua::FindServersRequest::default()).await;
-        assert!(matches!(result, Err(ua::StatusCode::BadConnectionClosed)));
+        assert!(is_unexpected_eof(&result.unwrap_err()));
     }
 }

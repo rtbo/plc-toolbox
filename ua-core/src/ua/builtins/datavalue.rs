@@ -108,7 +108,7 @@ impl binary::Decode for DataValue {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         binary::check_remaining(buf, 1)?;
         let flags = buf.get_u8();
         let value = if flags & 0x01 != 0 {

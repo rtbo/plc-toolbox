@@ -39,14 +39,18 @@ impl binary::Decode for Header {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         let type_id = ua::NodeId::decode(buf, ctx)?;
         let encoding = u8::decode(buf, ctx)?;
         let encoding = match encoding {
             0x00 => Encoding::None,
             0x01 => Encoding::ByteString,
             0x02 => Encoding::XmlElement,
-            _ => return Err(ua::StatusCode::BadDecodingError),
+            encoding => {
+                return Err(binary::DecodingError::InvalidData(Some(format!(
+                    "invalid extension object encoding: {encoding:02x}"
+                ))));
+            }
         };
         let length = if encoding == Encoding::None {
             None
@@ -116,7 +120,7 @@ impl binary::Decode for ExtensionObject<Box<dyn encoding::Value>> {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         let header = Header::decode(buf, ctx)?;
         match header.encoding {
             Encoding::None => Ok(ExtensionObject {
@@ -124,15 +128,16 @@ impl binary::Decode for ExtensionObject<Box<dyn encoding::Value>> {
                 body: None,
             }),
             Encoding::ByteString => {
+                let ns_index = header.type_id.namespace_index();
                 let decoding_fn = ctx
-                    .get_decoding_fn(header.type_id.namespace_index())
-                    .ok_or(ua::StatusCode::BadDataTypeIdUnknown)?;
+                    .get_decoding_fn(ns_index)
+                    .ok_or(binary::DecodingError::UnregisteredNsIndex(ns_index))?;
                 let body = decoding_fn(
                     buf,
                     header
                         .type_id
                         .numeric_identifier()
-                        .expect("expected a numeric identifier"),
+                        .ok_or_else(|| binary::DecodingError::NonNumericId(header.type_id.clone()))?,
                     ctx,
                 )?;
                 Ok(ExtensionObject {
@@ -140,7 +145,7 @@ impl binary::Decode for ExtensionObject<Box<dyn encoding::Value>> {
                     body,
                 })
             }
-            Encoding::XmlElement => Err(ua::StatusCode::BadDataEncodingUnsupported), // XML encoding not supported
+            Encoding::XmlElement => Err(binary::DecodingError::UnsupportedFeature("XML encoding")), // XML encoding not supported
         }
     }
 }

@@ -8,7 +8,7 @@ use crate::{Client, Config};
 impl Client {
     pub(crate) async fn discover_endpoints(
         config: Arc<Config>,
-    ) -> Result<Vec<ua::EndpointDescription>, ua::StatusCode> {
+    ) -> Result<Vec<ua::EndpointDescription>, crate::Error> {
         let endpoint_url = config.endpoint_url.clone();
         let endpoint = ua::EndpointDescription {
             endpoint_url: endpoint_url.clone(),

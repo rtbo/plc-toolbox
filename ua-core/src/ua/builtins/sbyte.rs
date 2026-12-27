@@ -1,5 +1,4 @@
 use crate::encoding::binary;
-use crate::ua;
 
 pub type SByte = i8;
 
@@ -21,7 +20,7 @@ impl binary::Decode for SByte {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         binary::check_remaining(buf, 1)?;
         let val = buf.get_i8();
         Ok(val)

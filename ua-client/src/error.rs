@@ -1,0 +1,57 @@
+use std::sync::Arc;
+
+use ua_core::encoding::binary;
+use ua_core::{transport, ua};
+
+/// An error encountered while communicating with an OPC UA server.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum Error {
+    /// A status reported by the server or a protocol validation failure.
+    #[error(transparent)]
+    Status(#[from] ua::StatusCode),
+    /// A failure sending a transport chunk.
+    #[error(transparent)]
+    Send(Arc<transport::SendError>),
+    /// A failure receiving a transport chunk, including a UACP error from the server.
+    #[error(transparent)]
+    Receive(Arc<transport::RecvError>),
+    /// A failure decoding a message.
+    #[error(transparent)]
+    Decode(Arc<binary::DecodingError>),
+    /// An I/O failure outside the transport layer.
+    #[error(transparent)]
+    Io(Arc<std::io::Error>),
+    /// An operation exceeded its configured timeout.
+    #[error("Operation timed out")]
+    Timeout,
+    /// The client connection has already been closed.
+    #[error("Connection is closed")]
+    ConnectionClosed,
+    /// A client-internal task or channel failed.
+    #[error("Client internal error: {0}")]
+    Internal(String),
+}
+
+impl From<transport::SendError> for Error {
+    fn from(error: transport::SendError) -> Self {
+        Self::Send(Arc::new(error))
+    }
+}
+
+impl From<transport::RecvError> for Error {
+    fn from(error: transport::RecvError) -> Self {
+        Self::Receive(Arc::new(error))
+    }
+}
+
+impl From<binary::DecodingError> for Error {
+    fn from(error: binary::DecodingError) -> Self {
+        Self::Decode(Arc::new(error))
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(Arc::new(error))
+    }
+}

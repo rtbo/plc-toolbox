@@ -5,32 +5,21 @@ use ua_macros::{DecodeBinary, EncodeBinary};
 use crate::encoding::binary;
 use crate::ua;
 
-pub fn verify_err(buf: &mut binary::Buffer) -> Result<(), ua::StatusCode> {
-    if buf.readable_len() < 8 {
-        return Err(ua::StatusCode::BadDecodingError);
-    }
-    let chunk = buf.readable();
-    let typ = &chunk[..3];
-    let _reserved = chunk[3];
-    let length = u32::from_le_bytes(chunk[4..8].try_into().unwrap());
-    if length as usize != chunk.len() {
-        return Err(ua::StatusCode::BadDecodingError);
-    }
-    
-    if typ == b"ERR" {
-        buf.advance_read_head(8);
-        let err = Error::decode(buf, &Default::default())?;
-        return Err(err.code);
-    }
-    
-    Ok(())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MsgType {
     Hello,
     Acknowledge,
     Error,
+}
+
+impl std::fmt::Display for MsgType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Hello => write!(f, "HEL"),
+            Self::Acknowledge => write!(f, "ACK"),
+            Self::Error => write!(f, "ERR"),
+        }
+    }
 }
 
 pub trait Msg: binary::Encode + std::fmt::Debug {
@@ -50,7 +39,7 @@ pub trait Msg: binary::Encode + std::fmt::Debug {
     fn msg_decode(
         buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode>
+    ) -> Result<Self, binary::DecodingError>
     where
         Self: Sized;
 }
@@ -65,12 +54,12 @@ impl<T: StaticMsg> Msg for T {
     }
 
     fn msg_decode(
-        buf: &mut crate::encoding::binary::Buffer,
+        buf: &mut binary::Buffer,
         ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         let header = Header::decode(buf, ctx)?;
         if header.msg_type != Self::MSG_TYPE {
-            return Err(ua::StatusCode::BadDecodingError);
+            return Err(binary::DecodingError::InvalidMsgType);
         }
         let msg = T::decode(buf, ctx)?;
         Ok(msg)
@@ -102,7 +91,7 @@ impl binary::Decode for Header {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         binary::check_remaining(buf, 8)?;
         let mut typ: [u8; 3] = [0u8; 3];
         buf.get_bytes(&mut typ);
@@ -113,7 +102,7 @@ impl binary::Decode for Header {
             b"HEL" => MsgType::Hello,
             b"ACK" => MsgType::Acknowledge,
             b"ERR" => MsgType::Error,
-            _ => return Err(ua::StatusCode::BadTcpMessageTypeInvalid),
+            _ => return Err(binary::DecodingError::InvalidMsgType),
         };
         Ok(Header { msg_type, length })
     }
@@ -233,7 +222,7 @@ impl Msg for AnyMsg {
     fn msg_decode(
         buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode>
+    ) -> Result<Self, binary::DecodingError>
     where
         Self: Sized,
     {

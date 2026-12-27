@@ -171,9 +171,9 @@ impl binary::Encode for ExpandedNodeId {
 
 impl binary::Decode for ExpandedNodeId {
     fn decode(
-        buf: &mut crate::encoding::binary::Buffer,
+        buf: &mut binary::Buffer,
         ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         let (nodeid, flags) = nodeid_decode(buf, ctx)?;
         let mut expanded_nodeid: ExpandedNodeId = nodeid.into();
         if flags & 0x80 != 0 {

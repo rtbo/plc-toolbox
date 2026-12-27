@@ -53,7 +53,7 @@ impl binary::Decode for Header {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         binary::check_remaining(buf, Self::LEN as usize)?;
         let mut typ: [u8; 3] = [0u8; 3];
         buf.get_bytes(&mut typ);
@@ -65,13 +65,18 @@ impl binary::Decode for Header {
             b"OPN" => MsgType::Open,
             b"CLO" => MsgType::Close,
             b"MSG" => MsgType::Msg,
-            _ => return Err(ua::StatusCode::BadTcpMessageTypeInvalid),
+            _ => return Err(binary::DecodingError::InvalidMsgType),
         };
         let is_final = match is_final {
             b'C' => IsFinal::Continue,
             b'F' => IsFinal::Final,
             b'A' => IsFinal::Abort,
-            _ => return Err(ua::StatusCode::BadDecodingError),
+            byte => {
+                return Err(binary::DecodingError::InvalidData(Some(format!(
+                    "Invalid IsFinal flag: {:02x}",
+                    byte
+                ))));
+            }
         };
         Ok(Header {
             msg_type,

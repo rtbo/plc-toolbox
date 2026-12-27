@@ -3,7 +3,7 @@ use std::sync::Arc;
 use ua_core::encoding::Ns0BinaryEncodingId;
 use ua_core::encoding::binary::{self, Decode, Encode};
 use ua_core::transport::{self, RecvChunk, SendChunk};
-use ua_core::{BufferPool, ua, uacp, uasc};
+use ua_core::{BufferPool, ua, uasc};
 use ua_security::SecurityPolicy;
 
 #[derive(Debug, Clone, Default)]
@@ -22,12 +22,11 @@ pub async fn open<S, R>(
     security_mode: ua::MessageSecurityMode,
     asym_context: Arc<AsymContext>,
     request_id: u32,
-) -> Result<(SendHalf<S>, RecvHalf<R>), ua::StatusCode>
+) -> Result<(SendHalf<S>, RecvHalf<R>), crate::Error>
 where
     S: transport::SendData + Send,
     R: transport::RecvData + Send,
 {
-
     let mut send_half = SendHalf::new(
         send,
         send_pool,
@@ -62,7 +61,7 @@ where
         .await?;
 
     if rsp.server_protocol_version != 0 {
-        return Err(ua::StatusCode::BadProtocolVersionUnsupported);
+        return Err(ua::StatusCode::BadProtocolVersionUnsupported.into());
     }
 
     let send_sym_keys = security_policy.sym_keys(&rsp.server_nonce, &req.client_nonce);
@@ -119,7 +118,7 @@ where
         &mut self,
         msg: &ua::OpenSecureChannelRequest,
         request_id: u32,
-    ) -> Result<(), ua::StatusCode> {
+    ) -> Result<(), crate::Error> {
         let encoding_node_id = ua::OpenSecureChannelRequest::BINARY_ENCODING_NODE_ID;
         let body_len = encoding_node_id.encoded_len() + msg.encoded_len();
 
@@ -203,7 +202,7 @@ where
         &mut self,
         request_id: u32,
         msg: ua::CloseSecureChannelRequest,
-    ) -> Result<(), ua::StatusCode> {
+    ) -> Result<(), crate::Error> {
         let encoding_node_id = ua::CloseSecureChannelRequest::BINARY_ENCODING_NODE_ID;
         let body_len = encoding_node_id.encoded_len() + msg.encoded_len();
 
@@ -231,7 +230,7 @@ where
         request_id: u32,
         body_len: u32,
         encode_fn: F,
-    ) -> Result<(), ua::StatusCode>
+    ) -> Result<(), crate::Error>
     where
         F: FnOnce(&mut binary::Buffer),
     {
@@ -302,7 +301,7 @@ where
         request_id: u32,
         body_len: u32,
         encode_fn: F,
-    ) -> Result<(), ua::StatusCode>
+    ) -> Result<(), crate::Error>
     where
         F: FnOnce(&mut binary::Buffer),
     {
@@ -428,16 +427,15 @@ where
         &mut self,
         buf: &mut binary::Buffer,
         request_id: u32,
-    ) -> Result<ua::OpenSecureChannelResponse, ua::StatusCode> {
+    ) -> Result<ua::OpenSecureChannelResponse, crate::Error> {
         self.recv.recv_chunk(buf).await?;
-        uacp::verify_err(buf)?;
 
         let start_signed = buf.read_head();
 
         let header = uasc::Header::decode(buf, &self.decoding_ctx)?;
 
         if header.msg_type != uasc::MsgType::Open || header.is_final != uasc::IsFinal::Final {
-            return Err(ua::StatusCode::BadTcpMessageTypeInvalid);
+            return Err(ua::StatusCode::BadTcpMessageTypeInvalid.into());
         }
         self.channel_id = header.secure_channel_id;
 
@@ -445,21 +443,28 @@ where
 
         // check security policy
         if security_header.security_policy_uri.as_deref() != Some(self.security_policy.uri()) {
-            eprintln!("Security policy mismatch: expected {}, got {:?}", self.security_policy.uri(), security_header.security_policy_uri);
-            return Err(ua::StatusCode::BadSecurityChecksFailed);
+            eprintln!(
+                "Security policy mismatch: expected {}, got {:?}",
+                self.security_policy.uri(),
+                security_header.security_policy_uri
+            );
+            return Err(ua::StatusCode::BadSecurityChecksFailed.into());
         }
 
         // check receiver certificate thumbprint if needed
         if self.security_mode != ua::MessageSecurityMode::None {
             let Some(thumbprint) = &security_header.receiver_certificate_thumbprint else {
                 eprintln!("Missing receiver certificate thumbprint in security header");
-                return Err(ua::StatusCode::BadSecurityChecksFailed);
+                return Err(ua::StatusCode::BadSecurityChecksFailed.into());
             };
             let expected_thumbprint =
                 ua_security::certificate_thumbprint(&self.asym_context.local_certificate);
             if thumbprint != &expected_thumbprint {
-                eprintln!("Receiver certificate thumbprint mismatch: expected {:?}, got {:?}", expected_thumbprint, thumbprint);
-                return Err(ua::StatusCode::BadCertificateInvalid);
+                eprintln!(
+                    "Receiver certificate thumbprint mismatch: expected {:?}, got {:?}",
+                    expected_thumbprint, thumbprint
+                );
+                return Err(ua::StatusCode::BadCertificateInvalid.into());
             }
         }
 
@@ -467,12 +472,15 @@ where
         if self.security_mode != ua::MessageSecurityMode::None {
             let Some(sender_cert) = &security_header.sender_certificate else {
                 eprintln!("Missing sender certificate in security header");
-                return Err(ua::StatusCode::BadSecurityChecksFailed);
+                return Err(ua::StatusCode::BadSecurityChecksFailed.into());
             };
             // TODO: handle certificate validation (chain, expiration, etc.)
             if sender_cert != &self.asym_context.remote_certificate {
-                eprintln!("Sender certificate mismatch: expected {:?}, got {:?}", self.asym_context.remote_certificate, sender_cert);
-                return Err(ua::StatusCode::BadSecurityChecksFailed);
+                eprintln!(
+                    "Sender certificate mismatch: expected {:?}, got {:?}",
+                    self.asym_context.remote_certificate, sender_cert
+                );
+                return Err(ua::StatusCode::BadSecurityChecksFailed.into());
             }
         }
 
@@ -508,8 +516,11 @@ where
 
         let seq_header = uasc::SequenceHeader::decode(buf, &self.decoding_ctx)?;
         if seq_header.request_id != request_id {
-            eprintln!("Request ID mismatch: expected {}, got {}", request_id, seq_header.request_id);
-            return Err(ua::StatusCode::BadDecodingError);
+            eprintln!(
+                "Request ID mismatch: expected {}, got {}",
+                request_id, seq_header.request_id
+            );
+            return Err(ua::StatusCode::BadDecodingError.into());
         }
 
         let encoding_node_id = ua::NodeId::decode(buf, &self.decoding_ctx)?;
@@ -517,13 +528,13 @@ where
         let rsp = match encoding_node_id {
             ua::ServiceFault::BINARY_ENCODING_NODE_ID => {
                 let resp = ua::ServiceFault::decode(buf, &self.decoding_ctx)?;
-                return Err(resp.response_header.service_result);
+                return Err(resp.response_header.service_result.into());
             }
             ua::OpenSecureChannelResponse::BINARY_ENCODING_NODE_ID => {
                 ua::OpenSecureChannelResponse::decode(buf, &self.decoding_ctx)?
             }
             _ => {
-                return Err(ua::StatusCode::BadNodeIdInvalid);
+                return Err(ua::StatusCode::BadNodeIdInvalid.into());
             }
         };
 
@@ -535,24 +546,22 @@ where
     pub async fn recv_msg_chunk(
         &mut self,
         buf: &mut binary::Buffer,
-    ) -> Result<RecvChunkInfo, ua::StatusCode> {
+    ) -> Result<RecvChunkInfo, crate::Error> {
         self.recv.recv_chunk(buf).await?;
-
-        uacp::verify_err(buf)?;
 
         let start_signed = buf.read_head();
 
         let header = uasc::Header::decode(buf, &self.decoding_ctx)?;
 
         if header.msg_type != uasc::MsgType::Msg {
-            return Err(ua::StatusCode::BadTcpMessageTypeInvalid);
+            return Err(ua::StatusCode::BadTcpMessageTypeInvalid.into());
         }
         if header.secure_channel_id != self.channel_id {
-            return Err(ua::StatusCode::BadSecureChannelIdInvalid);
+            return Err(ua::StatusCode::BadSecureChannelIdInvalid.into());
         }
         let security_header = uasc::SymmetricSecurityHeader::decode(buf, &self.decoding_ctx)?;
         if security_header.token_id != self.token_id {
-            return Err(ua::StatusCode::BadSecureChannelTokenUnknown);
+            return Err(ua::StatusCode::BadSecureChannelTokenUnknown.into());
         }
 
         match self.security_mode {
@@ -579,7 +588,7 @@ where
         let seq_header = uasc::SequenceHeader::decode(buf, &self.decoding_ctx)?;
 
         if seq_header.sequence_number != self.srv_seq_number + 1 {
-            return Err(ua::StatusCode::BadSequenceNumberInvalid);
+            return Err(ua::StatusCode::BadSequenceNumberInvalid.into());
         }
 
         self.srv_seq_number = seq_header.sequence_number;
@@ -598,6 +607,8 @@ where
 mod tests {
     use std::io;
 
+    use ua_core::uacp::{self, Msg};
+
     use super::*;
 
     struct MockSendData {
@@ -615,6 +626,93 @@ mod tests {
             self.chunks.push(data.clone());
             Ok(())
         }
+    }
+
+    struct ErrorRecv(Option<binary::Buffer>);
+
+    impl transport::RecvData for ErrorRecv {
+        async fn recv_data(&mut self, buf: &mut binary::Buffer) -> Result<usize, io::Error> {
+            Ok(self.0.take().map_or(0, |mut data| data.drain_bytes_to(buf)))
+        }
+    }
+
+    #[tokio::test]
+    async fn uacp_errors_are_preserved_on_open_and_message_receive() {
+        let server_error = uacp::Error::new(
+            ua::StatusCode::BadTcpInternalError,
+            "server transport failure".to_owned(),
+        );
+        let mut data = binary::Buffer::with_size(server_error.msg_encoded_len() as usize);
+        server_error.msg_encode(&mut data);
+
+        for is_open in [true, false] {
+            let pool = Arc::new(BufferPool::new(2, 256));
+            let mut recv = RecvHalf::new(
+                RecvChunk::new(ErrorRecv(Some(data.clone())), 256),
+                pool,
+                SecurityPolicy::None,
+                ua::MessageSecurityMode::None,
+                Arc::new(Default::default()),
+            );
+            let mut buf = binary::Buffer::with_size(256);
+            let err = if is_open {
+                recv.recv_open(&mut buf, 1).await.unwrap_err()
+            } else {
+                recv.recv_msg_chunk(&mut buf).await.unwrap_err()
+            };
+            assert!(matches!(err, crate::Error::Receive(inner)
+                    if matches!(inner.as_ref(), transport::RecvError::Uacp(err) if err == &server_error)));
+        }
+    }
+
+    #[tokio::test]
+    async fn open_service_fault_preserves_server_status() {
+        let security_header = uasc::AsymmetricSecurityHeader {
+            security_policy_uri: Some(SecurityPolicy::None.uri().to_owned()),
+            ..Default::default()
+        };
+        let fault = ua::ServiceFault {
+            response_header: ua::ResponseHeader {
+                service_result: ua::StatusCode::BadServiceUnsupported,
+                ..Default::default()
+            },
+        };
+        let node_id = ua::ServiceFault::BINARY_ENCODING_NODE_ID;
+        let len = uasc::Header::LEN
+            + security_header.encoded_len()
+            + uasc::SequenceHeader::LEN
+            + node_id.encoded_len()
+            + fault.encoded_len();
+        let mut data = binary::Buffer::with_size(len as usize);
+        uasc::Header {
+            msg_type: uasc::MsgType::Open,
+            is_final: uasc::IsFinal::Final,
+            msg_size: len,
+            secure_channel_id: 0,
+        }
+        .encode(&mut data);
+        security_header.encode(&mut data);
+        uasc::SequenceHeader {
+            sequence_number: 1,
+            request_id: 1,
+        }
+        .encode(&mut data);
+        node_id.encode(&mut data);
+        fault.encode(&mut data);
+
+        let pool = Arc::new(BufferPool::new(2, 1024));
+        let mut recv = RecvHalf::new(
+            RecvChunk::new(ErrorRecv(Some(data)), 1024),
+            pool,
+            SecurityPolicy::None,
+            ua::MessageSecurityMode::None,
+            Arc::new(Default::default()),
+        );
+        let mut buf = binary::Buffer::with_size(1024);
+        assert!(matches!(
+            recv.recv_open(&mut buf, 1).await,
+            Err(crate::Error::Status(ua::StatusCode::BadServiceUnsupported))
+        ));
     }
 
     fn send_half() -> SendHalf<MockSendData> {

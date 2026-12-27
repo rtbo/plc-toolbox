@@ -1,6 +1,37 @@
 mod buffer;
 
+use std::string::FromUtf8Error;
+
 pub use buffer::Buffer;
+
+#[derive(Debug, thiserror::Error)]
+pub enum DecodingError {
+    #[error("Header length too large")]
+    LenTooLarge,
+    #[error("Invalid message type")]
+    InvalidMsgType,
+    #[error("Expected another message type (expected {expected}, received {received}")]
+    UnexpectedMsgType {
+        expected: uacp::MsgType,
+        received: uacp::MsgType,
+    },
+    #[error("Invalid data in the stream{}", reason_str(.0))]
+    InvalidData(Option<String>),
+    #[error("Namespace index not registered in decoding context ({0})")]
+    UnregisteredNsIndex(u16),
+    #[error("Non-numeric type-id in extension object ({0})")]
+    NonNumericId(ua::NodeId),
+    #[error("Unexpected end of buffer")]
+    UnexpectedEof,
+    #[error("This feature is not supported: {0}")]
+    UnsupportedFeature(&'static str),
+    #[error("A string is not UTF-8 ({0})")]
+    Utf8(#[from] FromUtf8Error),
+}
+
+fn reason_str(reason: &Option<String>) -> String {
+    reason.as_ref().map(|r| format!(" ({})", r)).unwrap_or_default()
+}
 
 pub trait Encode {
     fn encoded_len(&self) -> u32;
@@ -71,7 +102,7 @@ pub type DecodingFn = fn(
     buf: &mut Buffer,
     type_numeric_id: u32,
     ctx: &DecodingCtx,
-) -> Result<Option<Box<dyn super::Value>>, ua::StatusCode>;
+) -> Result<Option<Box<dyn super::Value>>, DecodingError>;
 
 /// Generic decoding function for the body of an extension object of type `T`.
 /// Can be registered in the `DecodingCtx` type table.
@@ -79,7 +110,7 @@ pub fn decode_value<T>(
     buf: &mut Buffer,
     _type_numeric_id: u32,
     ctx: &DecodingCtx,
-) -> Result<Option<Box<dyn super::Value>>, ua::StatusCode>
+) -> Result<Option<Box<dyn super::Value>>, DecodingError>
 where
     T: Decode + super::Value,
 {
@@ -88,7 +119,7 @@ where
 }
 
 pub trait Decode: Sized {
-    fn decode(buf: &mut Buffer, ctx: &DecodingCtx) -> Result<Self, ua::StatusCode>;
+    fn decode(buf: &mut Buffer, ctx: &DecodingCtx) -> Result<Self, DecodingError>;
 
     /// Decodes `len` consecutive items (without the length prefix).
     /// Types implementing `ReprEncoded` override this with a raw byte copy.
@@ -96,17 +127,17 @@ pub trait Decode: Sized {
         buf: &mut Buffer,
         len: usize,
         ctx: &DecodingCtx,
-    ) -> Result<Vec<Self>, ua::StatusCode> {
+    ) -> Result<Vec<Self>, DecodingError> {
         // Do not trust `len` for the allocation: it comes from the wire.
         // This assumes a one byte length size, which is often incorrect.
         // It is only a preflight check though.
         if len > buf.readable_len() {
-            return Err(ua::StatusCode::BadDecodingError);
+            return Err(DecodingError::LenTooLarge);
         }
         let mut items = Vec::new();
         items
             .try_reserve(len)
-            .map_err(|_| ua::StatusCode::BadDecodingError)?;
+            .expect("Failed to reserve memory for decoding items");
         for _ in 0..len {
             items.push(Self::decode(buf, ctx)?);
         }
@@ -127,10 +158,10 @@ pub(crate) unsafe trait ReprEncoded: Sized {}
 pub(crate) fn repr_decode_vec<T: ReprEncoded>(
     buf: &mut Buffer,
     len: usize,
-) -> Result<Vec<T>, ua::StatusCode> {
+) -> Result<Vec<T>, DecodingError> {
     let bytes = len
         .checked_mul(std::mem::size_of::<T>())
-        .ok_or(ua::StatusCode::BadDecodingError)?;
+        .ok_or(DecodingError::LenTooLarge)?;
     check_remaining(buf, bytes)?;
     let mut items: Vec<T> = Vec::with_capacity(len);
     // SAFETY: `ReprEncoded` guarantees zeroed memory is a valid `T`, capacity is `len`,
@@ -169,9 +200,9 @@ pub(crate) use repr_slice_methods;
 pub(crate) fn check_remaining(
     buf: &mut Buffer,
     required: usize,
-) -> Result<(), ua::StatusCode> {
+) -> Result<(), DecodingError> {
     if buf.readable().len() < required {
-        return Err(ua::StatusCode::BadDecodingError);
+        return Err(DecodingError::UnexpectedEof);
     }
     Ok(())
 }
@@ -185,14 +216,14 @@ macro_rules! repr_decode_methods {
             buf: &mut crate::encoding::binary::Buffer,
             len: usize,
             _ctx: &$crate::encoding::binary::DecodingCtx,
-        ) -> Result<Vec<Self>, $crate::ua::StatusCode> {
+        ) -> Result<Vec<Self>, $crate::encoding::binary::DecodingError> {
             $crate::encoding::binary::repr_decode_vec(buf, len)
         }
     };
 }
 pub(crate) use repr_decode_methods;
 
-use crate::ua;
+use crate::{ua, uacp};
 
 #[cfg(test)]
 mod tests {
@@ -280,7 +311,7 @@ mod tests {
         let mut buf = Buffer::from(&0x12345678u32.to_le_bytes()[..]);
         assert!(matches!(
             ua::StatusCode::decode(&mut buf, &Default::default()),
-            Err(ua::StatusCode::BadDecodingError)
+            Err(DecodingError::InvalidData(_))
         ));
     }
 }

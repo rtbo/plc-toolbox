@@ -1,5 +1,4 @@
 use crate::encoding::binary;
-use crate::ua;
 
 pub type UInt16 = u16;
 
@@ -21,7 +20,7 @@ impl binary::Decode for UInt16 {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         binary::check_remaining(buf, 2)?;
         let val = buf.get_u16();
         Ok(val)

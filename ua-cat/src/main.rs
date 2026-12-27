@@ -1,4 +1,3 @@
-use ua_core::ua;
 #[cfg(feature = "crypto")]
 use ua_security::crypto;
 
@@ -60,16 +59,14 @@ async fn main() -> std::process::ExitCode {
     let config = {
         let mut config = config;
         if let Some(cert_file) = args.get_option("certificate") {
-            let cert = std::fs::read(cert_file)
-                .expect("Failed to read certificate file");
-            config.security.certificate = crypto::der::from_pem_or_der(cert)
-                .expect("Failed to parse certificate");
-        } 
+            let cert = std::fs::read(cert_file).expect("Failed to read certificate file");
+            config.security.certificate =
+                crypto::der::from_pem_or_der(cert).expect("Failed to parse certificate");
+        }
         if let Some(key_file) = args.get_option("private-key") {
-            let key = std::fs::read(key_file)
-                .expect("Failed to read private key file");
-            config.security.private_key = crypto::der::from_pem_or_der(key)
-                .expect("Failed to parse private key");
+            let key = std::fs::read(key_file).expect("Failed to read private key file");
+            config.security.private_key =
+                crypto::der::from_pem_or_der(key).expect("Failed to parse private key");
         }
         if let Some(_pki_dir) = args.get_option("pki-store") {
             config.security.pki_store = Some(());
@@ -78,17 +75,16 @@ async fn main() -> std::process::ExitCode {
     };
 
     if let Err(e) = run(config).await {
-        eprintln!("Error: {}", e.name());
-        eprintln!("{}", e.explanation());
+        eprintln!("Error: {e}");
         std::process::ExitCode::FAILURE
     } else {
         std::process::ExitCode::SUCCESS
     }
 }
 
-async fn run(config: ua_client::Config) -> Result<(), ua::StatusCode> {
+async fn run(config: ua_client::Config) -> Result<(), ua_client::Error> {
     println!("Running with config: {config:#?}");
-    
+
     let client = ua_client::Client::connect(config).await?;
 
     client.close().await?;

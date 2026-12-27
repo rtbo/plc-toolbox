@@ -18,6 +18,9 @@ mod session;
 ///
 /// This client manages interior mutability and is cheap to clone, so no need to put it into an `Arc` manually.
 /// It can be sent across threads or tasks safely and be used concurrently "as-is".
+///
+/// Operations return [`crate::Error`], which preserves transport and decoding failures as well
+/// as status codes reported by the server.
 #[derive(Debug, Clone)]
 pub struct Client {
     inner: Arc<ClientInner>,
@@ -30,7 +33,7 @@ impl Client {
     ///
     /// This function will also open a session if requested by the configuration,
     /// and read the server's namespace array if external namespace decoding is configured.
-    pub async fn connect(config: Config) -> Result<Self, ua::StatusCode> {
+    pub async fn connect(config: Config) -> Result<Self, crate::Error> {
         let config = Arc::new(config);
 
         let timeout = config.timeout.connection;
@@ -43,7 +46,7 @@ impl Client {
                 connect_fut,
             )
             .await
-            .map_err(|_| ua::StatusCode::BadTimeout)?
+            .map_err(|_| crate::Error::Timeout)?
         } else {
             connect_fut.await
         };
@@ -68,7 +71,7 @@ impl Client {
     ///
     /// This will terminate the connection and release any associated resources.
     /// For transport stacks relying on UA Secure Conversation, this will send a CloseSecureChannelRequest to the server before closing the connection.
-    pub async fn close(self) -> Result<(), ua::StatusCode> {
+    pub async fn close(self) -> Result<(), crate::Error> {
         let _conn = self.close_inner().await?;
         Ok(())
     }
@@ -83,7 +86,7 @@ impl Client {
         &(*self.inner).stack
     }
 
-    async fn read_ns_array(&self) -> Result<Vec<String>, ua::StatusCode> {
+    async fn read_ns_array(&self) -> Result<Vec<String>, crate::Error> {
         let req = ua::ReadRequest {
             request_header: self.auth_req_header().await?,
             nodes_to_read: vec![ua::ReadValueId {
@@ -104,8 +107,8 @@ impl Client {
                 status_code.check_good()?;
                 ns_array
             }
-            Some(_) => return Err(ua::StatusCode::BadNoMatch),
-            None => return Err(ua::StatusCode::BadNoData),
+            Some(_) => return Err(ua::StatusCode::BadNoMatch.into()),
+            None => return Err(ua::StatusCode::BadNoData.into()),
         };
 
         Ok(ns_array)

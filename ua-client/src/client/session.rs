@@ -11,10 +11,7 @@ pub struct State {
 }
 
 impl super::Client {
-    pub(super) async fn open_session(
-        &self,
-        session: &config::Session,
-    ) -> Result<(), ua::StatusCode> {
+    pub(super) async fn open_session(&self, session: &config::Session) -> Result<(), crate::Error> {
         let config = self.config();
         let timeout = config.timeout.request;
         let application_uri = config.application_uri.clone();
@@ -61,7 +58,7 @@ impl super::Client {
         &self,
         signature: &ua::SignatureData,
         client_nonce: &[u8],
-    ) -> Result<(), ua::StatusCode> {
+    ) -> Result<(), crate::Error> {
         let security_policy = self.stack().security_policy();
         let client_certificate = self.stack().local_certificate();
         if !security_policy.validate_session_data_signature(
@@ -69,7 +66,7 @@ impl super::Client {
             signature,
             &[client_certificate, client_nonce],
         ) {
-            Err(ua::StatusCode::BadApplicationSignatureInvalid)
+            Err(ua::StatusCode::BadApplicationSignatureInvalid.into())
         } else {
             Ok(())
         }

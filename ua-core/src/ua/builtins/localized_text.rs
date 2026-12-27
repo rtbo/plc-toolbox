@@ -1,6 +1,5 @@
 
 use crate::encoding::binary;
-use crate::ua;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocaleId(pub String);
@@ -38,7 +37,7 @@ impl binary::Decode for LocalizedText {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         binary::check_remaining(buf, 1)?;
         let flags = buf.get_u8();
         let locale = if flags & 0x01 != 0 {

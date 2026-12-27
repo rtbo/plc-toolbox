@@ -7,7 +7,7 @@ impl Client {
     pub async fn find_servers(
         &self,
         endpoint_url: String,
-    ) -> Result<Vec<ua::ApplicationDescription>, ua::StatusCode> {
+    ) -> Result<Vec<ua::ApplicationDescription>, crate::Error> {
         let req = ua::FindServersRequest {
             request_header: self.req_header(),
             endpoint_url,
@@ -22,7 +22,7 @@ impl Client {
     pub async fn get_endpoints(
         &self,
         endpoint_url: String,
-    ) -> Result<Vec<ua::EndpointDescription>, ua::StatusCode> {
+    ) -> Result<Vec<ua::EndpointDescription>, crate::Error> {
         let req = ua::GetEndpointsRequest {
             request_header: self.req_header(),
             endpoint_url,
@@ -40,7 +40,7 @@ impl Client {
     ///
     /// Note: When the client is configured with external namespace decoding function (see [`Config::external_ns`](crate::Config::external_ns)),
     /// the namespace array is cached during the connection establishment.
-    pub async fn server_namespace_array(&self) -> Result<Vec<String>, ua::StatusCode> {
+    pub async fn server_namespace_array(&self) -> Result<Vec<String>, crate::Error> {
         let ns_array = match self.stack() {
             ClientStack::TcpUascBinary(inner) => inner.get_ns_array().await?,
         };
@@ -62,7 +62,7 @@ impl Client {
     pub async fn read_attribute(
         &self,
         value_id: ua::ReadValueId,
-    ) -> Result<ua::DataValue, ua::StatusCode> {
+    ) -> Result<ua::DataValue, crate::Error> {
         let req = ua::ReadRequest {
             request_header: self.auth_req_header().await?,
             nodes_to_read: vec![value_id],
@@ -74,7 +74,7 @@ impl Client {
             value.status_code.check_good()?;
             Ok(value)
         } else {
-            Err(ua::StatusCode::BadUnexpectedError)
+            Err(ua::StatusCode::BadUnexpectedError.into())
         }
     }
 
@@ -85,7 +85,7 @@ impl Client {
     pub async fn read_multiple_attributes(
         &self,
         value_ids: Vec<ua::ReadValueId>,
-    ) -> Result<Vec<ua::DataValue>, ua::StatusCode> {
+    ) -> Result<Vec<ua::DataValue>, crate::Error> {
         let req = ua::ReadRequest {
             request_header: self.auth_req_header().await?,
             nodes_to_read: value_ids,
@@ -103,7 +103,7 @@ impl Client {
     ///
     /// Ok(()) is returned if the attribute was successfully written.
     /// The status code of the write operation is checked to be good.
-    pub async fn write_attribute(&self, value: ua::WriteValue) -> Result<(), ua::StatusCode> {
+    pub async fn write_attribute(&self, value: ua::WriteValue) -> Result<(), crate::Error> {
         let req = ua::WriteRequest {
             request_header: self.auth_req_header().await?,
             nodes_to_write: vec![value],
@@ -115,7 +115,7 @@ impl Client {
             result.check_good()?;
             Ok(())
         } else {
-            Err(ua::StatusCode::BadUnexpectedError)
+            Err(ua::StatusCode::BadUnexpectedError.into())
         }
     }
 
@@ -126,7 +126,7 @@ impl Client {
     pub async fn write_multiple_attributes(
         &self,
         values: Vec<ua::WriteValue>,
-    ) -> Result<(), ua::StatusCode> {
+    ) -> Result<(), crate::Error> {
         let req = ua::WriteRequest {
             request_header: self.auth_req_header().await?,
             nodes_to_write: values,
@@ -147,7 +147,7 @@ impl Client {
     pub async fn browse(
         &self,
         node_id: ua::NodeId,
-    ) -> Result<Vec<ua::ReferenceDescription>, ua::StatusCode> {
+    ) -> Result<Vec<ua::ReferenceDescription>, crate::Error> {
         let req = ua::BrowseRequest {
             request_header: self.auth_req_header().await?,
             nodes_to_browse: vec![ua::BrowseDescription {
@@ -172,7 +172,7 @@ impl Client {
     /// The request header is set automatically and does not need to be provided by the caller.
     ///
     /// The response's service result is automatically checked for non-bad status before returning.
-    pub async fn send_request<R>(&self, request: R) -> Result<R::Response, ua::StatusCode>
+    pub async fn send_request<R>(&self, request: R) -> Result<R::Response, crate::Error>
     where
         R: encoding::Request + binary::Encode + BinaryEncodingId + encoding::DataTypeId,
         R::Response: binary::Decode + BinaryEncodingId,
@@ -186,7 +186,7 @@ impl Client {
     pub(super) async fn send_request_inner<R>(
         &self,
         request: R,
-    ) -> Result<R::Response, ua::StatusCode>
+    ) -> Result<R::Response, crate::Error>
     where
         R: encoding::Request + binary::Encode + BinaryEncodingId + encoding::DataTypeId,
         R::Response: binary::Decode + BinaryEncodingId,
@@ -205,7 +205,7 @@ impl Client {
                 request_fut,
             )
             .await
-            .map_err(|_| ua::StatusCode::BadTimeout)?
+            .map_err(|_| crate::Error::Timeout)?
         } else {
             request_fut.await
         };
@@ -223,10 +223,10 @@ impl Client {
     }
 
     /// Generate an authenticated request header for the current session.
-    pub(super) async fn auth_req_header(&self) -> Result<ua::RequestHeader, ua::StatusCode> {
+    pub(super) async fn auth_req_header(&self) -> Result<ua::RequestHeader, crate::Error> {
         let state = self.inner.state.read().await;
         let Some(session) = state.session.as_ref() else {
-            return Err(ua::StatusCode::BadSessionNotActivated);
+            return Err(ua::StatusCode::BadSessionNotActivated.into());
         };
 
         let timeout = self.config().timeout.request;

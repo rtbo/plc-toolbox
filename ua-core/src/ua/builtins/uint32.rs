@@ -1,5 +1,4 @@
 use crate::encoding::binary;
-use crate::ua;
 
 pub type UInt32 = u32;
 
@@ -21,7 +20,7 @@ impl binary::Decode for UInt32 {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         binary::check_remaining(buf, 4)?;
         let val = buf.get_u32();
         Ok(val)

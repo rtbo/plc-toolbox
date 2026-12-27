@@ -1,5 +1,4 @@
 use crate::encoding::binary;
-use crate::ua;
 
 pub type String = std::string::String;
 
@@ -45,10 +44,10 @@ impl binary::Decode for String {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         let bytes: Vec<u8> = binary::Decode::decode(buf, ctx)?;
         let str =
-            std::string::String::from_utf8(bytes).map_err(|_| ua::StatusCode::BadDecodingError)?;
+            std::string::String::from_utf8(bytes)?;
         Ok(str)
     }
 }
@@ -57,11 +56,11 @@ impl binary::Decode for Option<String> {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         ctx: &binary::DecodingCtx,
-    ) -> Result<Self, ua::StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         let bytes: Option<Vec<u8>> = binary::Decode::decode(buf, ctx)?;
-        bytes
+        let str = bytes
             .map(|b| std::string::String::from_utf8(b))
-            .transpose()
-            .map_err(|_| ua::StatusCode::BadDecodingError)
+            .transpose()?;
+        Ok(str)
     }
 }

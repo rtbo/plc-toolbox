@@ -55,9 +55,11 @@ impl binary::Decode for StatusCode {
     fn decode(
         buf: &mut crate::encoding::binary::Buffer,
         _ctx: &binary::DecodingCtx,
-    ) -> Result<Self, StatusCode> {
+    ) -> Result<Self, binary::DecodingError> {
         binary::check_remaining(buf, 4)?;
         let code = buf.get_u32();
-        Self::try_from(code).map_err(|_| StatusCode::BadDecodingError)
+        Self::try_from(code).map_err(|_| {
+            binary::DecodingError::InvalidData(Some(format!("invalid StatusCode: {:08x}", code)))
+        })
     }
 }
