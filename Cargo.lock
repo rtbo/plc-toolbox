@@ -4486,6 +4486,7 @@ dependencies = [
  "rsa",
  "sha1",
  "sha2 0.11.3",
+ "thiserror 2.0.21",
  "ua-core",
  "x509-parser",
 ]

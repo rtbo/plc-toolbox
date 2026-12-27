@@ -2,13 +2,16 @@
 mod algos;
 #[cfg(feature = "crypto")]
 pub mod crypto;
+mod error;
 
 use ua_core::{encoding::binary, ua};
 
 #[cfg(feature = "crypto")]
 use crate::algos::{Algorithms, AsymSignatureAlgo, SymSignatureAlgo};
 #[cfg(feature = "crypto")]
-use crate::crypto::{AsymVerify, AsymSign};
+use crate::crypto::{AsymSign, AsymVerify};
+
+pub use error::Error;
 
 pub const NONE_POLICY_URI: &str = "http://opcfoundation.org/UA/SecurityPolicy#None";
 
@@ -112,11 +115,11 @@ pub struct SymKeys {
 }
 
 /// Security Policy implementation
-/// 
-/// This enum represents the security policies supported by the client. 
-/// It provides methods for generating nonces, asymmetric and symmetric keys, 
+///
+/// This enum represents the security policies supported by the client.
+/// It provides methods for generating nonces, asymmetric and symmetric keys,
 /// and performing cryptographic operations based on the selected policy.
-/// 
+///
 /// By itself, it carries no state and can be copied/cloned without cost.
 /// The stateful parts (keys, nonces, etc.) are managed separately and passed to the relevant methods.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
@@ -128,11 +131,11 @@ pub enum SecurityPolicy {
 }
 
 impl SecurityPolicy {
-    pub fn new(uri: &str) -> Self {
+    pub fn new(uri: &str) -> Result<Self, Error> {
         match uri {
-            NONE_POLICY_URI => SecurityPolicy::None,
-            BASIC256_SHA256_POLICY_URI => SecurityPolicy::Basic256Sha256,
-            _ => todo!("error handling"),
+            NONE_POLICY_URI => Ok(SecurityPolicy::None),
+            BASIC256_SHA256_POLICY_URI => Ok(SecurityPolicy::Basic256Sha256),
+            _ => Err(Error::UnsupportedPolicy(uri.to_string())),
         }
     }
 
@@ -152,12 +155,14 @@ impl SecurityPolicy {
         match self {
             SecurityPolicy::None => None,
             #[cfg(feature = "crypto")]
-            SecurityPolicy::Basic256Sha256 => Some(<algos::Basic256Sha256 as Algorithms>::AsymSignature::URI),
+            SecurityPolicy::Basic256Sha256 => {
+                Some(<algos::Basic256Sha256 as Algorithms>::AsymSignature::URI)
+            }
         }
     }
 
-    /// Returns a nonce for general use (e.g., for session authentication) 
-    /// 
+    /// Returns a nonce for general use (e.g., for session authentication)
+    ///
     /// Will be empty for `SecurityPolicy::None`, and a random nonce of specified length for other policies.
     pub fn nonce(&self, len: usize) -> Vec<u8> {
         match self {
@@ -168,9 +173,14 @@ impl SecurityPolicy {
     }
 
     /// Validate a signature for session authentication.
-    pub fn validate_session_data_signature(&self, asym_keys: &AsymKeys, signature: &ua::SignatureData, msg_parts: &[&[u8]]) -> bool {
+    pub fn validate_session_data_signature(
+        &self,
+        asym_keys: &AsymKeys,
+        signature: &ua::SignatureData,
+        msg_parts: &[&[u8]],
+    ) -> Result<bool, Error> {
         match self {
-            SecurityPolicy::None => true,
+            SecurityPolicy::None => Ok(true),
             #[cfg(feature = "crypto")]
             _ => {
                 let algo_uri = if signature.algorithm.is_empty() {
@@ -180,22 +190,24 @@ impl SecurityPolicy {
                 };
                 match algo_uri {
                     crypto::rsa::RSA_PKCS1V15_SHA256_URI => {
-                        Self::validate_session_data_signature_algo::<crypto::rsa::RsaPkcs1v15Verify<sha2::Sha256>>(
-                            asym_keys,
-                            &signature.signature,
-                            msg_parts,
-                        )
+                        Ok(Self::validate_session_data_signature_algo::<
+                            crypto::rsa::RsaPkcs1v15Verify<sha2::Sha256>,
+                        >(
+                            asym_keys, &signature.signature, msg_parts
+                        ))
                     }
-                    _ => {
-                        todo!("Error Handling")
-                    }
+                    _ => Err(Error::UnsupportedAlgorithm(algo_uri.to_string())),
                 }
             }
-        } 
+        }
     }
 
     #[cfg(feature = "crypto")]
-    fn validate_session_data_signature_algo<A: AsymVerify>(asym_keys: &AsymKeys, signature: &[u8], msg_parts: &[&[u8]]) -> bool {
+    fn validate_session_data_signature_algo<A: AsymVerify>(
+        asym_keys: &AsymKeys,
+        signature: &[u8],
+        msg_parts: &[&[u8]],
+    ) -> bool {
         let mut verifier = A::new(asym_keys);
         for part in msg_parts {
             verifier.add_data(part);
@@ -203,7 +215,11 @@ impl SecurityPolicy {
         verifier.verify(signature)
     }
 
-    pub fn sign_session_data(&self, asym_keys: &AsymKeys, msg_parts: &[&[u8]]) -> ua::SignatureData {
+    pub fn sign_session_data(
+        &self,
+        asym_keys: &AsymKeys,
+        msg_parts: &[&[u8]],
+    ) -> ua::SignatureData {
         match self {
             SecurityPolicy::None => ua::SignatureData {
                 algorithm: String::new(),
@@ -214,10 +230,12 @@ impl SecurityPolicy {
                 let algo_uri = self.asym_signature_uri().unwrap_or_default();
                 let signature = match algo_uri {
                     crypto::rsa::RSA_PKCS1V15_SHA256_URI => {
-                        Self::sign_session_data_algo::<crypto::rsa::RsaPkcs1v15Sign<sha2::Sha256>>(asym_keys, msg_parts)
+                        Self::sign_session_data_algo::<crypto::rsa::RsaPkcs1v15Sign<sha2::Sha256>>(
+                            asym_keys, msg_parts,
+                        )
                     }
                     _ => {
-                        todo!("Error Handling")
+                        unreachable!("missing signature algorithm")
                     }
                 };
                 ua::SignatureData {
@@ -246,9 +264,9 @@ impl SecurityPolicy {
         }
     }
 
-    pub fn asym_keys(&self, priv_key: &[u8], remote_certificate: &[u8]) -> AsymKeys {
+    pub fn asym_keys(&self, priv_key: &[u8], remote_certificate: &[u8]) -> Result<AsymKeys, Error> {
         match self {
-            SecurityPolicy::None => AsymKeys::None,
+            SecurityPolicy::None => Ok(AsymKeys::None),
             #[cfg(feature = "crypto")]
             SecurityPolicy::Basic256Sha256 => {
                 algos::Basic256Sha256::asym_keys(priv_key, remote_certificate)

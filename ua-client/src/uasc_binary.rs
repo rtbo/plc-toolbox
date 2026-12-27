@@ -120,10 +120,10 @@ where
         send.adjust_remote_buffer_size(negotiated_buffer_config.send_size);
         recv.adjust_buffer_size(negotiated_buffer_config.recv_size);
 
-        let security_policy = ua_security::SecurityPolicy::new(&endpoint.security_policy_uri);
+        let security_policy = ua_security::SecurityPolicy::new(&endpoint.security_policy_uri)?;
 
         let asym_keys =
-            security_policy.asym_keys(&config.security.private_key, &endpoint.server_certificate);
+            security_policy.asym_keys(&config.security.private_key, &endpoint.server_certificate)?;
 
         let asym_context = Arc::new(secure_channel::AsymContext {
             local_certificate: config.security.certificate.clone(),

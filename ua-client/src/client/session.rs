@@ -61,12 +61,13 @@ impl super::Client {
     ) -> Result<(), crate::Error> {
         let security_policy = self.stack().security_policy();
         let client_certificate = self.stack().local_certificate();
-        if !security_policy.validate_session_data_signature(
+        let signature_valid = security_policy.validate_session_data_signature(
             self.stack().asym_keys(),
             signature,
             &[client_certificate, client_nonce],
-        ) {
-            Err(ua::StatusCode::BadApplicationSignatureInvalid.into())
+        )?;
+        if !signature_valid {
+            Err(crate::Error::ServerSignatureInvalid)
         } else {
             Ok(())
         }

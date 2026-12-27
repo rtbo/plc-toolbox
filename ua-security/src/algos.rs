@@ -85,7 +85,10 @@ pub trait Algorithms: Sized {
     type AsymEncryption: AsymEncryptionAlgo;
     type AsymSignature: AsymSignatureAlgo;
 
-    fn asym_keys(priv_key: &[u8], remote_certificate: &[u8]) -> crate::AsymKeys;
+    fn asym_keys(
+        priv_key: &[u8],
+        remote_certificate: &[u8],
+    ) -> Result<crate::AsymKeys, crate::Error>;
 
     /// The length of the symmetric signature key in bytes
     const SIGNATURE_KEY_LEN: usize;

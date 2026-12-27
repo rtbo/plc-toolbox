@@ -9,24 +9,39 @@ pub enum Error {
     /// A status reported by the server or a protocol validation failure.
     #[error(transparent)]
     Status(#[from] ua::StatusCode),
+    
     /// A failure sending a transport chunk.
     #[error(transparent)]
     Send(Arc<transport::SendError>),
+    
     /// A failure receiving a transport chunk, including a UACP error from the server.
     #[error(transparent)]
     Receive(Arc<transport::RecvError>),
+    
     /// A failure decoding a message.
     #[error(transparent)]
     Decode(Arc<binary::DecodingError>),
+    
     /// An I/O failure outside the transport layer.
     #[error(transparent)]
     Io(Arc<std::io::Error>),
+    
+    /// A failure in the security layer.
+    #[error(transparent)]
+    Security(#[from] ua_security::Error),
+    
     /// An operation exceeded its configured timeout.
     #[error("Operation timed out")]
     Timeout,
+
+    /// Could not validate the server's signature on the session data.
+    #[error("Server signature validation failed")]
+    ServerSignatureInvalid,
+    
     /// The client connection has already been closed.
     #[error("Connection is closed")]
     ConnectionClosed,
+
     /// A client-internal task or channel failed.
     #[error("Client internal error: {0}")]
     Internal(String),

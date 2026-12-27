@@ -3,17 +3,15 @@ use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey};
 
 use crate::AsymKeys;
 
-pub fn public_key_from_der_cert(der: &[u8]) -> Result<rsa::PublicKey, String> {
-    let (_, cert) = x509_parser::parse_x509_certificate(der)
-        .map_err(|e| format!("Failed to parse certificate: {:?}", e))?;
-
-    rsa::PublicKey::from_public_key_der(cert.tbs_certificate.subject_pki.raw)
-        .map_err(|e| format!("Failed to parse RSA public key: {:?}", e))
+pub fn public_key_from_der_cert(der: &[u8]) -> Result<rsa::PublicKey, crate::Error> {
+    let (_, cert) = x509_parser::parse_x509_certificate(der)?;
+    let key = rsa::PublicKey::from_public_key_der(cert.tbs_certificate.subject_pki.raw)?;
+    Ok(key)
 }
 
-pub fn private_key_from_der(der: &[u8]) -> Result<rsa::PrivateKey, String> {
-    rsa::PrivateKey::from_pkcs8_der(der)
-        .map_err(|e| format!("Failed to parse RSA private key: {:?}", e))
+pub fn private_key_from_der(der: &[u8]) -> Result<rsa::PrivateKey, crate::Error> {
+    let key = rsa::PrivateKey::from_pkcs8_der(der)?;
+    Ok(key)
 }
 
 pub const RSA_PKCS1V15_SHA256_URI: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
@@ -29,7 +27,7 @@ impl<D: digest::Digest + rsa::pkcs8::AssociatedOid> super::AsymVerify for RsaPkc
         let AsymKeys::Rsa { remote_pub_key, .. } = asym_keys else {
             panic!("RsaPkcs1v15Verify can only be used with RSA keys");
         };
-        
+
         Self {
             key: remote_pub_key.clone(),
             hasher: D::new(),
@@ -47,7 +45,6 @@ impl<D: digest::Digest + rsa::pkcs8::AssociatedOid> super::AsymVerify for RsaPkc
             .is_ok()
     }
 }
-
 
 #[derive(Debug)]
 pub struct RsaPkcs1v15Sign<D> {
