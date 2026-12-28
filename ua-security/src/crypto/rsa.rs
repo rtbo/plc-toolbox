@@ -1,10 +1,9 @@
 use hmac::digest;
 use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey};
 
-use crate::AsymKeys;
-
 pub fn public_key_from_der_cert(der: &[u8]) -> Result<rsa::PublicKey, crate::Error> {
-    let (_, cert) = x509_parser::parse_x509_certificate(der)?;
+    let (_, cert) =
+        x509_parser::parse_x509_certificate(der).map_err(|e| crate::Error::Cert(e.into()))?;
     let key = rsa::PublicKey::from_public_key_der(cert.tbs_certificate.subject_pki.raw)?;
     Ok(key)
 }
@@ -23,13 +22,13 @@ pub struct RsaPkcs1v15Verify<D> {
 }
 
 impl<D: digest::Digest + rsa::pkcs8::AssociatedOid> super::AsymVerify for RsaPkcs1v15Verify<D> {
-    fn new(asym_keys: &AsymKeys) -> Self {
-        let AsymKeys::Rsa { remote_pub_key, .. } = asym_keys else {
-            panic!("RsaPkcs1v15Verify can only be used with RSA keys");
+    fn new(key: crate::PublicKeyRef<'_>) -> Self {
+        let key = match key {
+            crate::PublicKeyRef::Rsa(key) => key.clone(),
         };
 
         Self {
-            key: remote_pub_key.clone(),
+            key,
             hasher: D::new(),
         }
     }
@@ -53,13 +52,12 @@ pub struct RsaPkcs1v15Sign<D> {
 }
 
 impl<D: digest::Digest + rsa::pkcs8::AssociatedOid> super::AsymSign for RsaPkcs1v15Sign<D> {
-    fn new(asym_keys: &AsymKeys) -> Self {
-        let AsymKeys::Rsa { priv_key, .. } = asym_keys else {
-            panic!("RsaPkcs1v15Sign can only be used with RSA keys");
+    fn new(key: crate::PrivateKeyRef<'_>) -> Self {
+        let key = match key {
+            crate::PrivateKeyRef::Rsa(key) => key.clone(),
         };
-
         Self {
-            key: priv_key.clone(),
+            key,
             hasher: D::new(),
         }
     }

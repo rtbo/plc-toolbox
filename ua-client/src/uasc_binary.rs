@@ -71,7 +71,7 @@ pub struct Client<S, R> {
     conn: Mutex<Option<Conn<S, R>>>,
     _config: Arc<Config>,
     security_policy: SecurityPolicy,
-    asym_context: Arc<secure_channel::AsymContext>,
+    asym_context: Arc<Option<secure_channel::AsymContext>>,
     decoding_ctx: RwLock<binary::DecodingCtx>,
     ns_array: RwLock<Vec<String>>,
     tx: mpsc::UnboundedSender<RecvCommand>,
@@ -99,6 +99,7 @@ where
 {
     pub async fn connect(
         config: Arc<Config>,
+        ock: Option<ua_security::OwnCertKey>,
         send: S,
         recv: R,
         endpoint: ua::EndpointDescription,
@@ -122,14 +123,21 @@ where
 
         let security_policy = ua_security::SecurityPolicy::new(&endpoint.security_policy_uri)?;
 
-        let asym_keys =
-            security_policy.asym_keys(&config.security.private_key, &endpoint.server_certificate)?;
-
-        let asym_context = Arc::new(secure_channel::AsymContext {
-            local_certificate: config.security.certificate.clone(),
-            remote_certificate: endpoint.server_certificate,
-            keys: asym_keys,
-        });
+        let server_certificate = security_policy.parse_certificate(endpoint.server_certificate)?;
+        let asym_context = match (server_certificate, ock) {
+            (Some(remote_certificate), Some(ock)) => {
+                let remote_key = remote_certificate.parse_public_key()?;
+                let (local_certificate, local_key) = ock.into_parts();
+                Some(secure_channel::AsymContext {
+                    local_certificate,
+                    remote_certificate,
+                    local_key,
+                    remote_key,
+                })
+            }
+            _ => None,
+        };
+        let asym_context = Arc::new(asym_context);
 
         let (send_pool, recv_pool) =
             if negotiated_buffer_config.send_size == negotiated_buffer_config.recv_size {
@@ -186,16 +194,20 @@ where
         self.security_policy
     }
 
-    pub fn local_certificate(&self) -> &[u8] {
-        &self.asym_context.local_certificate
+    pub fn local_certificate(&self) -> Option<&ua_security::Certificate> {
+        self.asym_context.as_ref().as_ref().map(|ctx| &ctx.local_certificate)
     }
 
-    pub fn remote_certificate(&self) -> &[u8] {
-        &self.asym_context.remote_certificate
+    pub fn remote_certificate(&self) -> Option<&ua_security::Certificate> {
+        self.asym_context.as_ref().as_ref().map(|ctx| &ctx.remote_certificate)
     }
 
-    pub fn asym_keys(&self) -> &ua_security::AsymKeys {
-        &self.asym_context.keys
+    pub fn local_key(&self) -> Option<ua_security::PrivateKeyRef<'_>> {
+        self.asym_context.as_ref().as_ref().map(|ctx| ctx.local_key.as_ref())
+    }
+
+    pub fn remote_key(&self) -> Option<ua_security::PublicKeyRef<'_>> {
+        self.asym_context.as_ref().as_ref().map(|ctx| ctx.remote_key.as_ref())
     }
 
     /// Send the CloseSecureChannel request to the server,

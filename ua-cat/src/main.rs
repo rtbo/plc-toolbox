@@ -1,6 +1,3 @@
-#[cfg(feature = "crypto")]
-use ua_security::crypto;
-
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
     let builder = nanoargs::ArgBuilder::new()
@@ -27,12 +24,6 @@ async fn main() -> std::process::ExitCode {
                 .short('k')
                 .placeholder("FILE")
                 .desc("Client private key file"),
-        )
-        .option(
-            nanoargs::Opt::new("pki-store")
-                .short('p')
-                .placeholder("DIR")
-                .desc("Directory containing trusted CA certificates"),
         );
 
     let parser = builder.build().expect("Failed to build argument parser");
@@ -58,18 +49,21 @@ async fn main() -> std::process::ExitCode {
     #[cfg(feature = "crypto")]
     let config = {
         let mut config = config;
-        if let Some(cert_file) = args.get_option("certificate") {
+        let cert_file = args.get_option("certificate"); 
+        let key_file = args.get_option("private-key");
+        
+        if let (Some(cert_file), Some(key_file)) = (cert_file, key_file) {
             let cert = std::fs::read(cert_file).expect("Failed to read certificate file");
-            config.security.certificate =
-                crypto::der::from_pem_or_der(cert).expect("Failed to parse certificate");
-        }
-        if let Some(key_file) = args.get_option("private-key") {
             let key = std::fs::read(key_file).expect("Failed to read private key file");
-            config.security.private_key =
-                crypto::der::from_pem_or_der(key).expect("Failed to parse private key");
-        }
-        if let Some(_pki_dir) = args.get_option("pki-store") {
-            config.security.pki_store = Some(());
+            let store = ua_client::config::MemPkiStore {
+                own_cert: cert,
+                own_private_key: key.into(),
+                ..Default::default()
+            };
+            config.security.pki_store = Some(store.into());
+        } else if cert_file.is_some() || key_file.is_some() {
+            eprintln!("Both --certificate and --private-key must be provided together.");
+            return std::process::ExitCode::FAILURE;
         }
         config
     };

@@ -33,6 +33,10 @@ pub enum Error {
     /// A failure in the security layer.
     #[error(transparent)]
     Security(#[from] ua_security::Error),
+
+    /// No matching pair of private key and certificate in the PKI store
+    #[error("No matching pair of private key and certificate in the PKI store")]
+    NoOwnCertKey,
     
     /// An operation exceeded its configured timeout.
     #[error("Operation timed out")]

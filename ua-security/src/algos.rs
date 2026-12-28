@@ -3,27 +3,10 @@
 mod basic256sha256;
 
 pub use basic256sha256::Basic256Sha256;
-use ua_core::{encoding::binary, ua};
+use ua_core::encoding::binary;
 
-use crate::crypto;
-
-use super::{AsymKeys, SymKeys};
-
-impl AsymKeys {
-    fn rsa_priv_key(&self) -> &rsa::PrivateKey {
-        match self {
-            AsymKeys::Rsa { priv_key, .. } => priv_key,
-            _ => panic!("Expected RSA context"),
-        }
-    }
-
-    fn rsa_remote_pub_key(&self) -> &rsa::PublicKey {
-        match self {
-            AsymKeys::Rsa { remote_pub_key, .. } => remote_pub_key,
-            _ => panic!("Expected RSA context"),
-        }
-    }
-}
+use super::SymKeys;
+use crate::{PrivateKeyRef, PublicKeyRef, crypto};
 
 impl SymKeys {
     fn signing_key(&self) -> &[u8] {
@@ -43,18 +26,22 @@ pub trait AsymSignatureAlgo {
     /// The length of the signature in bytes
     const LEN: usize;
 
-    fn sign_msg(keys: &AsymKeys, message: &[u8], buffer: &mut [u8]) -> usize;
-    fn verify_msg(keys: &AsymKeys, message: &[u8], signature: &[u8]) -> bool;
+    fn sign_msg(key: PrivateKeyRef<'_>, message: &[u8], buffer: &mut [u8]) -> usize;
+    fn verify_msg(remote_key: PublicKeyRef<'_>, message: &[u8], signature: &[u8]) -> bool;
 }
 
 pub trait AsymEncryptionAlgo {
     const URI: &'static str;
 
-    fn plain_block_len(keys: &AsymKeys) -> usize;
-    fn cipher_block_len(keys: &AsymKeys) -> usize;
+    fn plain_block_len(key_size: usize) -> usize;
+    fn cipher_block_len(key_size: usize) -> usize;
 
-    fn encrypt_block(keys: &AsymKeys, plaintext: &[u8], ciphertext: &mut [u8]) -> usize;
-    fn decrypt_block(keys: &AsymKeys, ciphertext: &[u8], plaintext: &mut [u8]) -> usize;
+    fn encrypt_block(
+        remote_key: PublicKeyRef<'_>,
+        plaintext: &[u8],
+        ciphertext: &mut [u8],
+    ) -> usize;
+    fn decrypt_block(key: PrivateKeyRef<'_>, ciphertext: &[u8], plaintext: &mut [u8]) -> usize;
 }
 
 pub trait SymSignatureAlgo {
@@ -84,11 +71,6 @@ pub trait Algorithms: Sized {
 
     type AsymEncryption: AsymEncryptionAlgo;
     type AsymSignature: AsymSignatureAlgo;
-
-    fn asym_keys(
-        priv_key: &[u8],
-        remote_certificate: &[u8],
-    ) -> Result<crate::AsymKeys, crate::Error>;
 
     /// The length of the symmetric signature key in bytes
     const SIGNATURE_KEY_LEN: usize;
@@ -122,27 +104,30 @@ pub trait Algorithms: Sized {
         }
     }
 
-    fn asym_padding_len(keys: &AsymKeys, plain_len: usize) -> usize {
-        let plain_block_len = Self::AsymEncryption::plain_block_len(keys);
+    fn asym_padding_len(key_size: usize, plain_len: usize) -> usize {
+        let plain_block_len = Self::AsymEncryption::plain_block_len(key_size);
         let signature_len = Self::AsymSignature::LEN;
         plain_block_len - (plain_len + signature_len + 1) % plain_block_len
     }
 
-    fn asym_padded_signed_encrypted_len(keys: &AsymKeys, plain_len: usize) -> usize {
-        let plain_block_len = Self::AsymEncryption::plain_block_len(keys);
-        let cipher_block_len = Self::AsymEncryption::cipher_block_len(keys);
+    fn asym_padded_signed_encrypted_len(remote_key_size: usize, plain_len: usize) -> usize {
+        let plain_block_len = Self::AsymEncryption::plain_block_len(remote_key_size);
+        let cipher_block_len = Self::AsymEncryption::cipher_block_len(remote_key_size);
         let signature_len = Self::AsymSignature::LEN;
 
         padded_signed_encrypt_len(plain_len, plain_block_len, cipher_block_len, signature_len)
     }
 
-    fn asym_sign(keys: &AsymKeys, buf: &mut binary::Buffer) {
+    fn asym_sign(key: PrivateKeyRef<'_>, buf: &mut binary::Buffer) {
         let (message, buffer) = buf.split_readable_writable();
-        let len = Self::AsymSignature::sign_msg(keys, message, buffer);
+        let len = Self::AsymSignature::sign_msg(key, message, buffer);
         buf.advance_write_head(len);
     }
 
-    fn asym_verify(keys: &AsymKeys, buf: &mut binary::Buffer) -> Result<(), ua::StatusCode> {
+    fn asym_verify(
+        remote_key: PublicKeyRef<'_>,
+        buf: &mut binary::Buffer,
+    ) -> Result<(), crate::Error> {
         let signature_len = Self::AsymSignature::LEN;
         if buf.readable_len() <= signature_len {
             eprintln!(
@@ -150,61 +135,67 @@ pub trait Algorithms: Sized {
                 buf.readable_len(),
                 signature_len
             );
-            return Err(ua::StatusCode::BadDecodingError);
+            return Err(todo!());
         }
         let message_len = buf.readable_len() - signature_len;
         let (message, signature) = buf.split_readable_at(message_len);
-        if Self::AsymSignature::verify_msg(keys, message, signature) {
+        if Self::AsymSignature::verify_msg(remote_key, message, signature) {
             Ok(())
         } else {
             eprintln!(
                 "Signature verification failed: message_len={}, signature_len={}",
                 message_len, signature_len
             );
-            Err(ua::StatusCode::BadApplicationSignatureInvalid)
+            Err(todo!())
         }
     }
 
     fn asym_pad_sign_encrypt(
-        keys: &AsymKeys,
+        key: PrivateKeyRef<'_>,
+        remote_key: PublicKeyRef<'_>,
         plain: &mut binary::Buffer,
         cipher: &mut binary::Buffer,
         encrypt_start: usize,
     ) {
         debug_assert!(encrypt_start <= plain.readable_len());
 
+        let remote_key_size = remote_key.size();
+
         // Fill the footer: padding_len byte + padding_len bytes of pad_byte
-        let padding_len = Self::asym_padding_len(keys, plain.readable_len() - encrypt_start);
+        let padding_len =
+            Self::asym_padding_len(remote_key_size, plain.readable_len() - encrypt_start);
         debug_assert!(padding_len < 255);
         let pad_byte = padding_len as u8;
         plain.fill_n(padding_len + 1, pad_byte);
 
         // Write signature after padding
-        Self::asym_sign(keys, plain);
+        Self::asym_sign(key, plain);
 
         // copy the clear headers to the cipher buffer
         plain.transfer_bytes_to(cipher, encrypt_start);
 
         // then encrypt the rest of the buffer block by block
-        let plain_block_len = Self::AsymEncryption::plain_block_len(keys);
-        let cipher_block_len = Self::AsymEncryption::cipher_block_len(keys);
+        let plain_block_len = Self::AsymEncryption::plain_block_len(remote_key_size);
+        let cipher_block_len = Self::AsymEncryption::cipher_block_len(remote_key_size);
 
         debug_assert_eq!(plain.readable_len() % plain_block_len, 0);
 
         for block in plain.readable().chunks(plain_block_len) {
-            let sz = Self::AsymEncryption::encrypt_block(keys, block, cipher.writable_mut());
+            let sz = Self::AsymEncryption::encrypt_block(remote_key, block, cipher.writable_mut());
             debug_assert_eq!(sz, cipher_block_len);
             cipher.advance_write_head(sz);
         }
     }
 
     fn asym_decrypt_verify_unpad(
-        keys: &AsymKeys,
+        key: PrivateKeyRef<'_>,
+        remote_key: PublicKeyRef<'_>,
         cipher_buf: &mut binary::Buffer,
         plain_buf: &mut binary::Buffer,
-    ) -> Result<(), ua::StatusCode> {
-        let plain_block_len = Self::AsymEncryption::plain_block_len(keys);
-        let cipher_block_len = Self::AsymEncryption::cipher_block_len(keys);
+    ) -> Result<(), crate::Error> {
+        let local_key_size = key.size();
+        let plain_block_len = Self::AsymEncryption::plain_block_len(local_key_size);
+        let cipher_block_len = Self::AsymEncryption::cipher_block_len(local_key_size);
 
         if (cipher_buf.readable_len() % cipher_block_len) != 0 {
             eprintln!(
@@ -212,16 +203,16 @@ pub trait Algorithms: Sized {
                 cipher_buf.readable_len(),
                 cipher_block_len
             );
-            return Err(ua::StatusCode::BadSecurityChecksFailed);
+            return Err(todo!());
         }
 
         for block in cipher_buf.readable().chunks(cipher_block_len) {
-            let sz = Self::AsymEncryption::decrypt_block(keys, block, plain_buf.writable_mut());
+            let sz = Self::AsymEncryption::decrypt_block(key, block, plain_buf.writable_mut());
             debug_assert_eq!(sz, plain_block_len);
             plain_buf.advance_write_head(sz);
         }
 
-        Self::asym_verify(keys, plain_buf)?;
+        Self::asym_verify(remote_key, plain_buf)?;
 
         let padding_len = plain_buf.readable()[plain_buf.readable_len() - 1] as usize;
         if padding_len >= plain_block_len {
@@ -229,7 +220,7 @@ pub trait Algorithms: Sized {
                 "Padding length is greater than or equal to the block length: padding_len={}, block_len={}",
                 padding_len, plain_block_len
             );
-            return Err(ua::StatusCode::BadDecodingError);
+            return Err(todo!());
         }
         plain_buf.split_readable_at(plain_buf.readable_len() - 1 - padding_len);
 
@@ -266,7 +257,7 @@ pub trait Algorithms: Sized {
         buf.advance_write_head(len);
     }
 
-    fn sym_verify(keys: &SymKeys, buf: &mut binary::Buffer) -> Result<(), ua::StatusCode> {
+    fn sym_verify(keys: &SymKeys, buf: &mut binary::Buffer) -> Result<(), crate::Error> {
         let signature_len = Self::SymSignature::LEN;
         if buf.readable_len() < signature_len {
             eprintln!(
@@ -274,7 +265,7 @@ pub trait Algorithms: Sized {
                 buf.readable_len(),
                 signature_len
             );
-            return Err(ua::StatusCode::BadDecodingError);
+            return Err(todo!());
         }
         let message_len = buf.readable_len() - signature_len;
         let (message, signature) = buf.split_readable_at(message_len);
@@ -285,7 +276,7 @@ pub trait Algorithms: Sized {
                 "Symmetric signature verification failed: message_len={}, signature_len={}",
                 message_len, signature_len
             );
-            Err(ua::StatusCode::BadUserSignatureInvalid)
+            Err(todo!())
         }
     }
 
@@ -309,7 +300,7 @@ pub trait Algorithms: Sized {
         keys: &SymKeys,
         buf: &mut binary::Buffer,
         encrypt_start: usize,
-    ) -> Result<(), ua::StatusCode> {
+    ) -> Result<(), crate::Error> {
         let block_len = Self::SymEncryption::BLOCK_LEN;
 
         let encrypted = &mut buf.readable_mut()[encrypt_start..];
@@ -319,7 +310,7 @@ pub trait Algorithms: Sized {
                 encrypted.len(),
                 block_len
             );
-            return Err(ua::StatusCode::BadSecurityChecksFailed);
+            return Err(todo!());
         }
         Self::SymEncryption::decrypt_msg(keys, encrypted);
 

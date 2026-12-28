@@ -1,24 +1,23 @@
-use std::sync::Arc;
 
 use ua_core::encoding::binary::{self, Encode};
 use ua_core::ua;
 
-use crate::{Client, Config};
+use crate::{Config};
 
-impl Client {
+impl super::Connector {
     pub(crate) async fn discover_endpoints(
+        &self,
         discovery_url: &str,
-        config: Arc<Config>,
     ) -> Result<Vec<ua::EndpointDescription>, crate::Error> {
         let endpoint = ua::EndpointDescription {
             endpoint_url: discovery_url.to_string(),
             security_mode: ua::MessageSecurityMode::None,
             ..Default::default()
         };
-        let mut client = Self::connect_inner_endpoint(config.clone(), endpoint, None).await?;
+        let mut client = self.connect_inner_endpoint(endpoint, None).await?;
         let servers = client.find_servers(discovery_url.to_string()).await?;
         let server_url =
-            find_server_url(&servers, &discovery_url, &config).ok_or(ua::StatusCode::BadNoMatch)?;
+            find_server_url(&servers, &discovery_url, &self.config).ok_or(ua::StatusCode::BadNoMatch)?;
 
         if server_url != discovery_url {
             let endpoint = ua::EndpointDescription {
@@ -28,7 +27,7 @@ impl Client {
             };
             let (_, cl) = tokio::join!(
                 client.close(),
-                Self::connect_inner_endpoint(config.clone(), endpoint, None)
+                self.connect_inner_endpoint(endpoint, None)
             );
             client = cl?;
         }

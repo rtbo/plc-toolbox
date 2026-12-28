@@ -26,14 +26,20 @@ impl super::Client {
                 ..Default::default()
             },
             client_nonce: client_nonce.clone(),
-            client_certificate: config.security.certificate.clone(),
+            client_certificate: self
+                .stack()
+                .local_certificate()
+                .map(|cert| cert.as_der().to_vec())
+                .unwrap_or_default(),
             requested_session_timeout: session.timeout as f64,
             ..Default::default()
         };
 
         let resp = self.send_request_inner(req).await?;
 
-        self.validate_server_signature(&resp.server_signature, &client_nonce)?;
+        if !self.stack().security_policy().is_none() {
+            self.validate_server_signature(&resp.server_signature, &client_nonce)?;
+        }
 
         let auth_token = resp.authentication_token;
 
@@ -60,11 +66,18 @@ impl super::Client {
         client_nonce: &[u8],
     ) -> Result<(), crate::Error> {
         let security_policy = self.stack().security_policy();
-        let client_certificate = self.stack().local_certificate();
+        let client_certificate = self
+            .stack()
+            .local_certificate()
+            .expect("local certificate should be present");
+        let remote_key = self
+            .stack()
+            .remote_key()
+            .expect("remote key should be present");
         let signature_valid = security_policy.validate_session_data_signature(
-            self.stack().asym_keys(),
+            remote_key,
             signature,
-            &[client_certificate, client_nonce],
+            &[client_certificate.as_der(), client_nonce],
         )?;
         if !signature_valid {
             Err(crate::Error::ServerSignatureInvalid)
@@ -75,10 +88,14 @@ impl super::Client {
 
     fn sign_server_data(&self, server_nonce: &[u8]) -> ua::SignatureData {
         let security_policy = self.stack().security_policy();
-        let server_certificate = self.stack().remote_certificate();
-        security_policy.sign_session_data(
-            self.stack().asym_keys(),
-            &[server_certificate, server_nonce],
-        )
+        let server_certificate = self
+            .stack()
+            .remote_certificate()
+            .expect("remote certificate should be present");
+        let local_key = self
+            .stack()
+            .local_key()
+            .expect("local key should be present");
+        security_policy.sign_session_data(local_key, &[server_certificate.as_der(), server_nonce])
     }
 }

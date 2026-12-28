@@ -39,7 +39,7 @@ impl Client {
             return Err(crate::Error::InvalidConfig(
                 "Endpoint URL is empty".to_string(),
             ));
-        }   
+        }
         if config.endpoint.scheme().is_none() {
             return Err(crate::Error::InvalidConfig(format!(
                 "Endpoint URL scheme is missing: {}",
@@ -47,10 +47,10 @@ impl Client {
             )));
         }
 
+        let connector = Connector::new(config.clone())?;
+
         let timeout = config.timeout.connection;
-
-        let connect_fut = Self::connect_inner(config);
-
+        let connect_fut = connector.connect();
         let connect_res = if timeout != 0 {
             tokio::time::timeout(
                 std::time::Duration::from_millis(timeout as u64),
@@ -126,6 +126,105 @@ impl Client {
     }
 }
 
+struct Connector {
+    config: Arc<Config>,
+    pki_store: Option<ua_security::pki::Store>,
+    ock: Option<ua_security::OwnCertKey>,
+}
+
+impl Connector {
+    fn new(config: Arc<Config>) -> Result<Self, crate::Error> {
+        let pki_store = create_pki_store(&config)?;
+        let ock: Option<ua_security::OwnCertKey> = pki_store
+            .as_ref()
+            .map(|store| -> Result<ua_security::OwnCertKey, crate::Error> {
+                store
+                    .own_cert_key(&config.application_uri)?
+                    .ok_or(crate::Error::NoOwnCertKey)
+            })
+            .transpose()?;
+
+        Ok(Self {
+            config,
+            pki_store,
+            ock,
+        })
+    }
+}
+
+fn create_pki_store(config: &Config) -> Result<Option<ua_security::pki::Store>, crate::Error> {
+    #[cfg(not(feature = "crypto"))]
+    {
+        if config.security.pki_store.is_set() {
+            return Err(crate::Error::InvalidConfig(
+                "PKI store is not supported when the \"crypto\" feature is disabled".to_string(),
+            ));
+        }
+        Ok(None)
+    }
+    #[cfg(feature = "crypto")]
+    {
+        use crate::config;
+
+        let Some(store) = config.security.pki_store.as_ref() else {
+            return Ok(None);
+        };
+
+        match store {
+            config::PkiStore::Fs(root) => {
+                let store = ua_security::pki::FsStore::new(root.clone())?;
+                Ok(Some(ua_security::pki::Store::Fs(store)))
+            }
+            config::PkiStore::Mem(store) => {
+                let own_cert = ua_security::Certificate::from_der(store.own_cert.clone())?;
+                let own_private_key = (&store.own_private_key).try_into()?;
+
+                let trusted_certs: Result<Vec<_>, _> = store
+                    .trusted_certs
+                    .iter()
+                    .cloned()
+                    .map(ua_security::Certificate::from_der)
+                    .collect();
+                let trusted_certs = trusted_certs?;
+
+                let trusted_crls: Result<Vec<_>, _> = store
+                    .trusted_crls
+                    .iter()
+                    .cloned()
+                    .map(ua_security::RevocationList::from_der)
+                    .collect();
+                let trusted_crls = trusted_crls?;
+
+                let issuer_certs: Result<Vec<_>, _> = store
+                    .issuer_certs
+                    .iter()
+                    .cloned()
+                    .map(ua_security::Certificate::from_der)
+                    .collect();
+                let issuer_certs = issuer_certs?;
+
+                let issuer_crls: Result<Vec<_>, _> = store
+                    .issuer_crls
+                    .iter()
+                    .cloned()
+                    .map(ua_security::RevocationList::from_der)
+                    .collect();
+                let issuer_crls = issuer_crls?;
+
+                let store = ua_security::pki::MemStore {
+                    own_certs: vec![own_cert],
+                    own_private_keys: vec![own_private_key],
+                    trusted_certs,
+                    trusted_crls,
+                    issuer_certs,
+                    issuer_crls,
+                };
+                Ok(Some(ua_security::pki::Store::Mem(store)))
+            }
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct State {
     session: Option<session::State>,
@@ -150,21 +249,27 @@ impl ClientStack {
         }
     }
 
-    fn local_certificate(&self) -> &[u8] {
+    fn local_certificate(&self) -> Option<&ua_security::Certificate> {
         match self {
             ClientStack::TcpUascBinary(inner) => inner.local_certificate(),
         }
     }
 
-    fn remote_certificate(&self) -> &[u8] {
+    fn remote_certificate(&self) -> Option<&ua_security::Certificate> {
         match self {
             ClientStack::TcpUascBinary(inner) => inner.remote_certificate(),
         }
     }
 
-    fn asym_keys(&self) -> &ua_security::AsymKeys {
+    fn local_key(&self) -> Option<ua_security::PrivateKeyRef<'_>> {
         match self {
-            ClientStack::TcpUascBinary(inner) => inner.asym_keys(),
+            ClientStack::TcpUascBinary(inner) => inner.local_key(),
+        }
+    }
+
+    fn remote_key(&self) -> Option<ua_security::PublicKeyRef<'_>> {
+        match self {
+            ClientStack::TcpUascBinary(inner) => inner.remote_key(),
         }
     }
 }

@@ -1,62 +1,59 @@
+mod error;
+
 #[cfg(feature = "crypto")]
 mod algos;
 #[cfg(feature = "crypto")]
 pub mod crypto;
-mod error;
 
-use ua_core::{encoding::binary, ua};
+#[cfg(not(feature = "crypto"))]
+mod stubs;
+
+#[cfg(feature = "crypto")]
+pub mod cert;
+#[cfg(not(feature = "crypto"))]
+pub mod cert {
+    pub use super::stubs::cert::*;
+}
+
+#[cfg(feature = "crypto")]
+pub mod keys;
+#[cfg(not(feature = "crypto"))]
+pub mod keys {
+    pub use super::stubs::keys::*;
+}
+
+#[cfg(feature = "crypto")]
+pub mod pki;
+#[cfg(not(feature = "crypto"))]
+pub mod pki {
+    pub use super::stub::pki::*;
+}
+
+use ua_core::encoding::binary;
+use ua_core::ua;
 
 #[cfg(feature = "crypto")]
 use crate::algos::{Algorithms, AsymSignatureAlgo, SymSignatureAlgo};
 #[cfg(feature = "crypto")]
 use crate::crypto::{AsymSign, AsymVerify};
 
+pub use cert::{Certificate, RevocationList};
 pub use error::Error;
+pub use keys::{PrivateKey, PrivateKeyRef, PublicKey, PublicKeyRef};
+
+pub type Result<T> = core::result::Result<T, Error>;
 
 pub const NONE_POLICY_URI: &str = "http://opcfoundation.org/UA/SecurityPolicy#None";
-
-// #[cfg(feature="crypto")]
-// pub const AES256_SHA256_POLICY_URI: &str =
-//     "http://opcfoundation.org/UA/SecurityPolicy#Aes256_Sha256_RsaPss";
 
 #[cfg(feature = "crypto")]
 pub const BASIC256_SHA256_POLICY_URI: &str =
     "http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256";
 
-// #[cfg(feature="crypto")]
-// pub const ECC_P256_AESGSM_POLICY_URI: &str =
-//     "http://opcfoundation.org/UA/SecurityPolicy#ECC_nistP256_AesGcm";
-
-pub fn policies_compatible_with_certificate(certificate: &[u8]) -> &'static [&'static str] {
-    #[cfg(feature = "crypto")]
-    {
-        let pubkey_info = crypto::x509::certificate_pubkeyinfo(certificate);
-        let Ok(pubkey_info) = pubkey_info else {
-            return &[NONE_POLICY_URI];
-        };
-        match pubkey_info {
-            crypto::PubKeyInfo::Rsa(bits) => match bits {
-                // 2048..=4096 => &[NONE_POLICY_URI, AES256_SHA256_POLICY_URI, BASIC256_SHA256_POLICY_URI],
-                2048..=4096 => &[NONE_POLICY_URI, BASIC256_SHA256_POLICY_URI],
-                _ => &[NONE_POLICY_URI],
-            },
-            crypto::PubKeyInfo::Ecc(bits) => match bits {
-                // 256 => &[NONE_POLICY_URI, ECC_P256_AESGSM_POLICY_URI],
-                _ => &[NONE_POLICY_URI],
-            },
-        }
-    }
-    #[cfg(not(feature = "crypto"))]
-    {
-        &[NONE_POLICY_URI]
-    }
-}
-
-/// A simple private key wrapper that can be cloned and debugged without exposing the key material.
+/// A simple wrapper around a DER encoded private key that can be cloned and debugged without exposing the key material.
 #[derive(Clone, PartialEq, Default)]
-pub struct PrivKey(Vec<u8>);
+pub struct DerPrivKey(Vec<u8>);
 
-impl PrivKey {
+impl DerPrivKey {
     pub fn new(key: Vec<u8>) -> Self {
         Self(key)
     }
@@ -70,13 +67,13 @@ impl PrivKey {
     }
 }
 
-impl From<Vec<u8>> for PrivKey {
+impl From<Vec<u8>> for DerPrivKey {
     fn from(value: Vec<u8>) -> Self {
         Self::new(value)
     }
 }
 
-impl std::fmt::Debug for PrivKey {
+impl std::fmt::Debug for DerPrivKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PrivKey")
             .field("bits", &(self.0.len() * 8))
@@ -96,15 +93,44 @@ pub fn certificate_thumbprint(cert: &[u8]) -> [u8; 20] {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub enum AsymKeys {
-    #[default]
-    None,
-    #[cfg(feature = "crypto")]
-    Rsa {
-        priv_key: rsa::PrivateKey,
-        remote_pub_key: rsa::PublicKey,
-    },
+/// A matching pair of a certificate and its corresponding private key.
+///
+/// It is checked at runtime that the certificate's public key matches with the private key.
+/// `OwnCertKey` can only be constructed with the "crypto" feature.
+#[derive(Debug, Clone)]
+pub struct OwnCertKey {
+    pub(crate) cert: Certificate,
+    pub(crate) private_key: PrivateKey,
+}
+
+impl OwnCertKey {
+    pub fn cert(&self) -> &Certificate {
+        &self.cert
+    }
+
+    pub fn private_key(&self) -> &PrivateKey {
+        &self.private_key
+    }
+
+    pub fn into_parts(self) -> (Certificate, PrivateKey) {
+        (self.cert, self.private_key)
+    }
+
+    pub fn compatible_policies(&self) -> &'static [&'static str] {
+        #[cfg(not(feature = "crypto"))]
+        {
+            panic!("crypto feature not enabled")
+        }
+        #[cfg(feature = "crypto")]
+        {
+            match self.private_key().as_ref().info() {
+                crypto::KeyInfo::Rsa(bits) => match bits {
+                    2048..=4096 => &[NONE_POLICY_URI, BASIC256_SHA256_POLICY_URI],
+                    _ => &[NONE_POLICY_URI],
+                },
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -131,9 +157,10 @@ pub enum SecurityPolicy {
 }
 
 impl SecurityPolicy {
-    pub fn new(uri: &str) -> Result<Self, Error> {
+    pub fn new(uri: &str) -> Result<Self> {
         match uri {
             NONE_POLICY_URI => Ok(SecurityPolicy::None),
+            #[cfg(feature = "crypto")]
             BASIC256_SHA256_POLICY_URI => Ok(SecurityPolicy::Basic256Sha256),
             _ => Err(Error::UnsupportedPolicy(uri.to_string())),
         }
@@ -175,10 +202,10 @@ impl SecurityPolicy {
     /// Validate a signature for session authentication.
     pub fn validate_session_data_signature(
         &self,
-        asym_keys: &AsymKeys,
+        key: PublicKeyRef<'_>,
         signature: &ua::SignatureData,
         msg_parts: &[&[u8]],
-    ) -> Result<bool, Error> {
+    ) -> Result<bool> {
         match self {
             SecurityPolicy::None => Ok(true),
             #[cfg(feature = "crypto")]
@@ -193,7 +220,7 @@ impl SecurityPolicy {
                         Ok(Self::validate_session_data_signature_algo::<
                             crypto::rsa::RsaPkcs1v15Verify<sha2::Sha256>,
                         >(
-                            asym_keys, &signature.signature, msg_parts
+                            key, &signature.signature, msg_parts
                         ))
                     }
                     _ => Err(Error::UnsupportedAlgorithm(algo_uri.to_string())),
@@ -204,11 +231,11 @@ impl SecurityPolicy {
 
     #[cfg(feature = "crypto")]
     fn validate_session_data_signature_algo<A: AsymVerify>(
-        asym_keys: &AsymKeys,
+        key: PublicKeyRef<'_>,
         signature: &[u8],
         msg_parts: &[&[u8]],
     ) -> bool {
-        let mut verifier = A::new(asym_keys);
+        let mut verifier = A::new(key);
         for part in msg_parts {
             verifier.add_data(part);
         }
@@ -217,7 +244,7 @@ impl SecurityPolicy {
 
     pub fn sign_session_data(
         &self,
-        asym_keys: &AsymKeys,
+        key: PrivateKeyRef<'_>,
         msg_parts: &[&[u8]],
     ) -> ua::SignatureData {
         match self {
@@ -229,11 +256,9 @@ impl SecurityPolicy {
             _ => {
                 let algo_uri = self.asym_signature_uri().unwrap_or_default();
                 let signature = match algo_uri {
-                    crypto::rsa::RSA_PKCS1V15_SHA256_URI => {
-                        Self::sign_session_data_algo::<crypto::rsa::RsaPkcs1v15Sign<sha2::Sha256>>(
-                            asym_keys, msg_parts,
-                        )
-                    }
+                    crypto::rsa::RSA_PKCS1V15_SHA256_URI => Self::sign_session_data_algo::<
+                        crypto::rsa::RsaPkcs1v15Sign<sha2::Sha256>,
+                    >(key, msg_parts),
                     _ => {
                         unreachable!("missing signature algorithm")
                     }
@@ -247,8 +272,8 @@ impl SecurityPolicy {
     }
 
     #[cfg(feature = "crypto")]
-    fn sign_session_data_algo<A: AsymSign>(asym_keys: &AsymKeys, msg_parts: &[&[u8]]) -> Vec<u8> {
-        let mut signer = A::new(asym_keys);
+    fn sign_session_data_algo<A: AsymSign>(key: PrivateKeyRef<'_>, msg_parts: &[&[u8]]) -> Vec<u8> {
+        let mut signer = A::new(key);
         for part in msg_parts {
             signer.add_data(part);
         }
@@ -264,12 +289,13 @@ impl SecurityPolicy {
         }
     }
 
-    pub fn asym_keys(&self, priv_key: &[u8], remote_certificate: &[u8]) -> Result<AsymKeys, Error> {
+    pub fn parse_certificate(&self, remote_certificate: Vec<u8>) -> Result<Option<Certificate>> {
         match self {
-            SecurityPolicy::None => Ok(AsymKeys::None),
+            SecurityPolicy::None => Ok(None),
             #[cfg(feature = "crypto")]
             SecurityPolicy::Basic256Sha256 => {
-                algos::Basic256Sha256::asym_keys(priv_key, remote_certificate)
+                let cert = Certificate::from_der(remote_certificate)?;
+                Ok(Some(cert))
             }
         }
     }
@@ -282,39 +308,45 @@ impl SecurityPolicy {
         }
     }
 
-    pub fn asym_padded_signed_encrypted_len(&self, keys: &AsymKeys, plain_text: usize) -> usize {
+    pub fn asym_padded_signed_encrypted_len(
+        &self,
+        remote_key: PublicKeyRef<'_>,
+        plain_text: usize,
+    ) -> usize {
         match self {
             Self::None => plain_text,
             #[cfg(feature = "crypto")]
-            Self::Basic256Sha256 => {
-                algos::Basic256Sha256::asym_padded_signed_encrypted_len(keys, plain_text)
-            }
+            Self::Basic256Sha256 => algos::Basic256Sha256::asym_padded_signed_encrypted_len(
+                remote_key.size(),
+                plain_text,
+            ),
         }
     }
 
-    pub fn asym_sign(&self, keys: &AsymKeys, buf: &mut binary::Buffer) {
+    pub fn asym_sign(&self, key: PrivateKeyRef<'_>, buf: &mut binary::Buffer) {
         match self {
             Self::None => (),
             #[cfg(feature = "crypto")]
-            Self::Basic256Sha256 => algos::Basic256Sha256::asym_sign(keys, buf),
+            Self::Basic256Sha256 => algos::Basic256Sha256::asym_sign(key, buf),
         }
     }
 
     pub fn asym_verify(
         &self,
-        keys: &AsymKeys,
+        remote_key: PublicKeyRef<'_>,
         buf: &mut binary::Buffer,
-    ) -> Result<(), ua::StatusCode> {
+    ) -> Result<()> {
         match self {
             Self::None => Ok(()),
             #[cfg(feature = "crypto")]
-            Self::Basic256Sha256 => algos::Basic256Sha256::asym_verify(keys, buf),
+            Self::Basic256Sha256 => algos::Basic256Sha256::asym_verify(remote_key, buf),
         }
     }
 
     pub fn asym_pad_sign_encrypt(
         &self,
-        keys: &AsymKeys,
+        key: PrivateKeyRef<'_>,
+        remote_key: PublicKeyRef<'_>,
         plain: &mut binary::Buffer,
         cipher: &mut binary::Buffer,
         encrypt_start: usize,
@@ -322,24 +354,29 @@ impl SecurityPolicy {
         match self {
             Self::None => (),
             #[cfg(feature = "crypto")]
-            Self::Basic256Sha256 => {
-                algos::Basic256Sha256::asym_pad_sign_encrypt(keys, plain, cipher, encrypt_start)
-            }
+            Self::Basic256Sha256 => algos::Basic256Sha256::asym_pad_sign_encrypt(
+                key,
+                remote_key,
+                plain,
+                cipher,
+                encrypt_start,
+            ),
         }
     }
 
     pub fn asym_decrypt_verify_unpad(
         &self,
-        keys: &AsymKeys,
+        key: PrivateKeyRef<'_>,
+        remote_key: PublicKeyRef<'_>,
         cipher_buf: &mut binary::Buffer,
         plain_buf: &mut binary::Buffer,
-    ) -> Result<(), ua::StatusCode> {
+    ) -> Result<()> {
         match self {
             Self::None => Ok(()),
             #[cfg(feature = "crypto")]
-            Self::Basic256Sha256 => {
-                algos::Basic256Sha256::asym_decrypt_verify_unpad(keys, cipher_buf, plain_buf)
-            }
+            Self::Basic256Sha256 => algos::Basic256Sha256::asym_decrypt_verify_unpad(
+                key, remote_key, cipher_buf, plain_buf,
+            ),
         }
     }
 
@@ -398,11 +435,7 @@ impl SecurityPolicy {
         }
     }
 
-    pub fn sym_verify(
-        &self,
-        keys: &SymKeys,
-        buf: &mut binary::Buffer,
-    ) -> Result<(), ua::StatusCode> {
+    pub fn sym_verify(&self, keys: &SymKeys, buf: &mut binary::Buffer) -> Result<()> {
         match self {
             Self::None => Ok(()),
             #[cfg(feature = "crypto")]
@@ -430,7 +463,7 @@ impl SecurityPolicy {
         keys: &SymKeys,
         buf: &mut binary::Buffer,
         encrypt_start: usize,
-    ) -> Result<(), ua::StatusCode> {
+    ) -> Result<()> {
         match self {
             Self::None => Ok(()),
             #[cfg(feature = "crypto")]

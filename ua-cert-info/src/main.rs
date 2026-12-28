@@ -48,13 +48,7 @@ fn print_opcua_cert_info(der_bytes: &[u8]) -> Result<(), String> {
     println!("  Version        : v{}", cert.version().0 + 1);
     println!("  Serial Number  : {}", cert.raw_serial_as_string());
     println!("  Subject        : {}", cert.subject());
-    if let Some(subject_uid) = &cert.subject_uid {
-        println!("  Subject UID    : {:?}", subject_uid);
-    }
     println!("  Issuer         : {}", cert.issuer());
-    if let Some(issuer_uid) = &cert.issuer_uid {
-        println!("  Issuer UID     : {:?}", issuer_uid);
-    }
     println!(
         "  Self-signed    : {}",
         if cert.subject() == cert.issuer() {
@@ -153,7 +147,6 @@ fn print_opcua_cert_info(der_bytes: &[u8]) -> Result<(), String> {
         );
         println!("  Useful bits (approx)    : {} bits", pubkey_bits);
     }
-    
 
     Ok(())
 }

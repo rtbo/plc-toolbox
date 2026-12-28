@@ -6,11 +6,23 @@ use ua_core::transport::{self, RecvChunk, SendChunk};
 use ua_core::{BufferPool, ua, uasc};
 use ua_security::SecurityPolicy;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct AsymContext {
-    pub(crate) local_certificate: Vec<u8>,
-    pub(crate) remote_certificate: Vec<u8>,
-    pub(crate) keys: ua_security::AsymKeys,
+    pub(crate) local_certificate: ua_security::Certificate,
+    pub(crate) remote_certificate: ua_security::Certificate,
+
+    pub(crate) local_key: ua_security::PrivateKey,
+    pub(crate) remote_key: ua_security::PublicKey,
+}
+
+impl AsymContext {
+    fn local_key(&self) -> ua_security::PrivateKeyRef<'_> {
+        self.local_key.as_ref()
+    }
+
+    fn remote_key(&self) -> ua_security::PublicKeyRef<'_> {
+        self.remote_key.as_ref()
+    }
 }
 
 pub async fn open<S, R>(
@@ -20,13 +32,21 @@ pub async fn open<S, R>(
     recv_pool: Arc<BufferPool>,
     security_policy: SecurityPolicy,
     security_mode: ua::MessageSecurityMode,
-    asym_context: Arc<AsymContext>,
+    asym_context: Arc<Option<AsymContext>>,
     request_id: u32,
 ) -> Result<(SendHalf<S>, RecvHalf<R>), crate::Error>
 where
     S: transport::SendData + Send,
     R: transport::RecvData + Send,
 {
+    assert!(matches!(
+        security_mode,
+        ua::MessageSecurityMode::None
+            | ua::MessageSecurityMode::Sign
+            | ua::MessageSecurityMode::SignAndEncrypt
+    ));
+    assert!(security_mode == ua::MessageSecurityMode::None || asym_context.is_some());
+
     let mut send_half = SendHalf::new(
         send,
         send_pool,
@@ -83,7 +103,7 @@ pub struct SendHalf<S> {
     pool: Arc<BufferPool>,
     security_policy: SecurityPolicy,
     security_mode: ua::MessageSecurityMode,
-    asym_context: Arc<AsymContext>,
+    asym_context: Arc<Option<AsymContext>>,
     sym_keys: ua_security::SymKeys,
     channel_id: u32,
     token_id: u32,
@@ -99,7 +119,7 @@ where
         pool: Arc<BufferPool>,
         security_policy: SecurityPolicy,
         security_mode: ua::MessageSecurityMode,
-        asym_context: Arc<AsymContext>,
+        asym_context: Arc<Option<AsymContext>>,
     ) -> Self {
         Self {
             send,
@@ -124,10 +144,16 @@ where
 
         let security_header = uasc::AsymmetricSecurityHeader {
             security_policy_uri: Some(self.security_policy.uri().to_string()),
-            sender_certificate: Some(self.asym_context.local_certificate.clone()),
-            receiver_certificate_thumbprint: Some(
-                ua_security::certificate_thumbprint(&self.asym_context.remote_certificate).into(),
-            ),
+            sender_certificate: self
+                .asym_context
+                .as_ref()
+                .as_ref()
+                .map(|ctx| ctx.local_certificate.as_der().to_vec()),
+            receiver_certificate_thumbprint: self
+                .asym_context
+                .as_ref()
+                .as_ref()
+                .map(|ctx| ctx.remote_certificate.thumbprint().to_vec()),
         };
 
         let msg_len = uasc::Header::LEN
@@ -140,8 +166,9 @@ where
                         + self.security_policy.asym_signature_len() as u32
                 }
                 ua::MessageSecurityMode::SignAndEncrypt => {
+                    let asym_context = self.asym_context.as_ref().as_ref().unwrap();
                     self.security_policy.asym_padded_signed_encrypted_len(
-                        &self.asym_context.keys,
+                        asym_context.remote_key(),
                         (uasc::SequenceHeader::LEN + body_len) as usize,
                     ) as u32
                 }
@@ -174,12 +201,16 @@ where
                 match self.security_mode {
                     ua::MessageSecurityMode::None => {}
                     ua::MessageSecurityMode::Sign => {
-                        self.security_policy.asym_sign(&self.asym_context.keys, buf);
+                        let asym_context = self.asym_context.as_ref().as_ref().unwrap();
+                        self.security_policy
+                            .asym_sign(asym_context.local_key(), buf);
                     }
                     ua::MessageSecurityMode::SignAndEncrypt => {
                         let mut cipher_buf = self.pool.acquire().await;
+                        let asym_context = self.asym_context.as_ref().as_ref().unwrap();
                         self.security_policy.asym_pad_sign_encrypt(
-                            &self.asym_context.keys,
+                            asym_context.local_key(),
+                            asym_context.remote_key(),
                             buf,
                             &mut cipher_buf,
                             encrypt_start,
@@ -382,7 +413,7 @@ pub struct RecvHalf<R> {
     recv: RecvChunk<R>,
     security_policy: SecurityPolicy,
     security_mode: ua::MessageSecurityMode,
-    asym_context: Arc<AsymContext>,
+    asym_context: Arc<Option<AsymContext>>,
     sym_keys: ua_security::SymKeys,
     pool: Arc<BufferPool>,
     decoding_ctx: binary::DecodingCtx,
@@ -406,7 +437,7 @@ where
         pool: Arc<BufferPool>,
         security_policy: SecurityPolicy,
         security_mode: ua::MessageSecurityMode,
-        asym_context: Arc<AsymContext>,
+        asym_context: Arc<Option<AsymContext>>,
     ) -> Self {
         Self {
             recv,
@@ -457,8 +488,8 @@ where
                 eprintln!("Missing receiver certificate thumbprint in security header");
                 return Err(ua::StatusCode::BadSecurityChecksFailed.into());
             };
-            let expected_thumbprint =
-                ua_security::certificate_thumbprint(&self.asym_context.local_certificate);
+            let asym_context = self.asym_context.as_ref().as_ref().unwrap();
+            let expected_thumbprint = asym_context.local_certificate.thumbprint();
             if thumbprint != &expected_thumbprint {
                 eprintln!(
                     "Receiver certificate thumbprint mismatch: expected {:?}, got {:?}",
@@ -475,11 +506,9 @@ where
                 return Err(ua::StatusCode::BadSecurityChecksFailed.into());
             };
             // TODO: handle certificate validation (chain, expiration, etc.)
-            if sender_cert != &self.asym_context.remote_certificate {
-                eprintln!(
-                    "Sender certificate mismatch: expected {:?}, got {:?}",
-                    self.asym_context.remote_certificate, sender_cert
-                );
+            let asym_context = self.asym_context.as_ref().as_ref().unwrap();
+            if sender_cert != asym_context.remote_certificate.as_der() {
+                eprintln!("Sender certificate mismatch");
                 return Err(ua::StatusCode::BadSecurityChecksFailed.into());
             }
         }
@@ -489,8 +518,9 @@ where
             ua::MessageSecurityMode::Sign => {
                 let current_pos = buf.read_head();
                 buf.reset_read_head(start_signed);
+                let asym_context = self.asym_context.as_ref().as_ref().unwrap();
                 self.security_policy
-                    .asym_verify(&self.asym_context.keys, buf)?;
+                    .asym_verify(asym_context.remote_key(), buf)?;
                 buf.reset_read_head(current_pos);
             }
             ua::MessageSecurityMode::SignAndEncrypt => {
@@ -499,9 +529,12 @@ where
                 let encrypt_start = buf.read_head();
                 buf.reset_read_head(start_signed);
                 buf.transfer_bytes_to(&mut plain_buf, encrypt_start);
+                
+                let asym_context = self.asym_context.as_ref().as_ref().unwrap();
 
                 self.security_policy.asym_decrypt_verify_unpad(
-                    &self.asym_context.keys,
+                    asym_context.local_key(),
+                    asym_context.remote_key(),
                     buf,
                     &mut plain_buf,
                 )?;

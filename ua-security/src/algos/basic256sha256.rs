@@ -1,12 +1,9 @@
 use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
 use hmac::{KeyInit, Mac};
-use rsa::{
-    sha2::{self, Sha256},
-    traits::PublicKeyParts,
-};
+use rsa::sha2::{self, Sha256};
 use sha1::Sha1;
 
-use crate::{AsymKeys, SymKeys, crypto};
+use crate::{PrivateKeyRef, PublicKeyRef, SymKeys, crypto};
 
 #[derive(Debug)]
 pub struct RsaOaep;
@@ -14,33 +11,31 @@ pub struct RsaOaep;
 impl super::AsymEncryptionAlgo for RsaOaep {
     const URI: &'static str = "http://www.w3.org/2001/04/xmlenc#rsa-oaep";
 
-    fn plain_block_len(keys: &AsymKeys) -> usize {
-        keys.rsa_remote_pub_key().size() - 2 * 20 - 2
+    fn plain_block_len(key_size: usize) -> usize {
+        key_size - 2 * 20 - 2
     }
 
-    fn cipher_block_len(keys: &AsymKeys) -> usize {
-        keys.rsa_remote_pub_key().size()
+    fn cipher_block_len(key_size: usize) -> usize {
+        key_size
     }
 
-    fn encrypt_block(keys: &AsymKeys, plaintext: &[u8], ciphertext: &mut [u8]) -> usize {
-        debug_assert!(plaintext.len() <= Self::plain_block_len(keys));
-        debug_assert!(ciphertext.len() >= Self::cipher_block_len(keys));
+    fn encrypt_block(
+        remote_key: PublicKeyRef<'_>,
+        plaintext: &[u8],
+        ciphertext: &mut [u8],
+    ) -> usize {
+        debug_assert!(plaintext.len() <= Self::plain_block_len(remote_key.size()));
+        debug_assert!(ciphertext.len() >= Self::cipher_block_len(remote_key.size()));
 
-        let cipher = keys
-            .rsa_remote_pub_key()
-            .oaep_encrypt::<Sha1>(plaintext)
-            .unwrap();
+        let cipher = remote_key.as_rsa().oaep_encrypt::<Sha1>(plaintext).unwrap();
         ciphertext[..cipher.len()].copy_from_slice(&cipher);
         cipher.len()
     }
 
-    fn decrypt_block(keys: &AsymKeys, ciphertext: &[u8], plaintext: &mut [u8]) -> usize {
-        debug_assert!(ciphertext.len() == Self::cipher_block_len(keys));
+    fn decrypt_block(key: PrivateKeyRef<'_>, ciphertext: &[u8], plaintext: &mut [u8]) -> usize {
+        debug_assert!(ciphertext.len() == Self::cipher_block_len(key.size()));
 
-        let plain = keys
-            .rsa_priv_key()
-            .oaep_decrypt::<Sha1>(ciphertext)
-            .unwrap();
+        let plain = key.as_rsa().oaep_decrypt::<Sha1>(ciphertext).unwrap();
         debug_assert!(plaintext.len() >= plain.len());
 
         plaintext[..plain.len()].copy_from_slice(&plain);
@@ -56,19 +51,16 @@ impl super::AsymSignatureAlgo for RsaSha256 {
 
     const LEN: usize = 256;
 
-    fn sign_msg(keys: &AsymKeys, message: &[u8], buffer: &mut [u8]) -> usize {
-        let sign = keys
-            .rsa_priv_key()
-            .pkcs1v15_sign::<Sha256>(message)
-            .unwrap();
+    fn sign_msg(key: PrivateKeyRef<'_>, message: &[u8], buffer: &mut [u8]) -> usize {
+        let sign = key.as_rsa().pkcs1v15_sign::<Sha256>(message).unwrap();
         debug_assert!(buffer.len() >= sign.len());
         debug_assert!(sign.len() == Self::LEN);
         buffer[..sign.len()].copy_from_slice(&sign);
         sign.len()
     }
 
-    fn verify_msg(keys: &AsymKeys, message: &[u8], signature: &[u8]) -> bool {
-        keys.rsa_remote_pub_key()
+    fn verify_msg(key: PublicKeyRef<'_>, message: &[u8], signature: &[u8]) -> bool {
+        key.as_rsa()
             .pkcs1v15_verify::<Sha256>(message, signature)
             .is_ok()
     }
@@ -155,18 +147,6 @@ impl super::Algorithms for Basic256Sha256 {
 
     type AsymEncryption = RsaOaep;
     type AsymSignature = RsaSha256;
-
-    fn asym_keys(
-        priv_key: &[u8],
-        remote_certificate: &[u8],
-    ) -> Result<crate::AsymKeys, crate::Error> {
-        let priv_key = crypto::rsa::private_key_from_der(&priv_key)?;
-        let remote_pub_key = crypto::rsa::public_key_from_der_cert(&remote_certificate)?;
-        Ok(crate::AsymKeys::Rsa {
-            priv_key,
-            remote_pub_key,
-        })
-    }
 
     const SIGNATURE_KEY_LEN: usize = 32;
     const ENCRYPTION_KEY_LEN: usize = 32;

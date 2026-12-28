@@ -60,6 +60,11 @@ impl DateTime {
         }
     }
 
+    /// Builds a DateTime from a Unix timestamp (seconds since 1970-01-01T00:00:00Z).
+    pub fn from_unix_timestamp(secs: i64) -> Self {
+        DateTime::from_timestamp(UNIX_EPOCH_OFFSET_SECS * TICKS_PER_SEC + secs * TICKS_PER_SEC)
+    }
+
     /// Current time from the system clock (100ns resolution).
     pub fn now() -> Self {
         use std::time::{SystemTime, UNIX_EPOCH};

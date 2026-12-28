@@ -1,9 +1,9 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf};
 
 use ua_core::ua;
 
 /// Timeout configuration for the OPC UA client.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct Timeout {
     /// The connection timeout duration in milliseconds.
     /// Set to zero to disable the connection timeout.
@@ -33,7 +33,7 @@ impl Default for Timeout {
 ///
 /// The buffer configuration is negotiated between the client and the server during the handshake.
 /// Therefore those values may be adjusted by the server during the connection process.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub struct Buffer {
     /// The size of the send buffer.
     /// An initial size is set by the client, but it may be adjusted by the server during the handshake.
@@ -89,7 +89,7 @@ impl Default for Buffer {
 /// The endpoint configuration for the OPC UA client.
 ///
 /// Typically, a client will perform endpoint discovery without security, and open a secure channel with the server using the discovered endpoint description.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum Endpoint {
     /// The endpoint will be discovered at the given URL and cached for future connections.
     /// The URL is used as key for caching the discovery result.
@@ -139,7 +139,7 @@ impl Endpoint {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Session {
     /// The name of the session.
     pub name: Option<String>,
@@ -158,25 +158,9 @@ impl Default for Session {
     }
 }
 
-/// Security configuration for the client connection.
-///
-/// By default, the configuration doesn't provide any security.
-/// Any other configuration requires the `crypto` feature to be enabled, otherwise it will panic at runtime.
-#[derive(Clone, PartialEq)]
-pub struct Security {
-    /// An explicit security mode to use for the connection.
-    /// If not set, the security mode will be determined by the server's capabilities and the client's configuration.
-    /// The preferred mode will be [ua::MessageSecurityMode::SignAndEncrypt](SignAndEncrypt),
-    /// then [ua::MessageSecurityMode::Sign](Sign), then [ua::MessageSecurityMode::None](None).
-    ///
-    /// Note that secure connections require the `crypto` feature to be enabled, and all of the following fields to be set:
-    ///  - `certificate`
-    ///  - `private_key`
-    ///  - `pki_store`
-    ///
-    /// By default, no explicit mode is set.
-    pub explicit_mode: Option<ua::MessageSecurityMode>,
-
+/// Configuration for a memory-based PKI store for the OPC UA client.
+#[derive(Clone, Default)]
+pub struct MemPkiStore {
     /// The client application certificate to use for the connection.
     /// Can be empty for connections without security (the default).
     ///
@@ -186,7 +170,7 @@ pub struct Security {
     /// When provided, the certificate must be valid and verified by the server during the handshake, otherwise the connection will be rejected.
     /// The URI of the certificate (subject alt name URI) must match the `application_uri` field of the client configuration, otherwise the connection will be rejected.
     /// (this is not checked locally, but expected to be checked by the server during the handshake)
-    pub certificate: Vec<u8>,
+    pub own_cert: Vec<u8>,
 
     /// The client application private key to use for the connection.
     /// Can be empty for connections without security (the default).
@@ -195,31 +179,95 @@ pub struct Security {
     /// You may use the `ua_security::crypto::der::from_pem` function for basic PEM to DER conversion.
     ///
     /// The key must correspond to the public key of the certificate provided in the `certificate` field.
-    pub private_key: Vec<u8>,
+    pub own_private_key: ua_security::DerPrivKey,
+
+    pub trusted_certs: Vec<Vec<u8>>,
+    pub trusted_crls: Vec<Vec<u8>>,
+    pub issuer_certs: Vec<Vec<u8>>,
+    pub issuer_crls: Vec<Vec<u8>>,
+}
+
+impl std::fmt::Debug for MemPkiStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemPkiStore")
+            .field("own_cert", &format_args!("[{} bytes]", self.own_cert.len()))
+            .field("own_key", &format_args!("[{} bytes]", self.own_private_key.get().len()))
+            .field(
+                "trusted_certs",
+                &format_args!("[{} certs]", self.trusted_certs.len()),
+            )
+            .field(
+                "trusted_crls",
+                &format_args!("[{} crls]", self.trusted_crls.len()),
+            )
+            .field(
+                "issuer_certs",
+                &format_args!("[{} certs]", self.issuer_certs.len()),
+            )
+            .field(
+                "issuer_crls",
+                &format_args!("[{} crls]", self.issuer_crls.len()),
+            )
+            .finish()
+    }
+}
+
+/// PKI store configuration for the OPC UA client.
+/// 
+/// It must at least contain a matching pair of own private key and certificate.
+#[derive(Debug, Clone)]
+pub enum PkiStore {
+    Mem(MemPkiStore),
+    Fs(PathBuf),
+}
+
+impl From<MemPkiStore> for PkiStore {
+    fn from(store: MemPkiStore) -> Self {
+        Self::Mem(store)
+    }
+}
+
+impl From<PathBuf> for PkiStore {
+    fn from(path: PathBuf) -> Self {
+        Self::Fs(path)
+    }
+}
+
+/// Determines how the client will validate the server certificate during the handshake.
+#[derive(Debug, Clone, Default)]
+pub enum CertValidationPolicy {
+    /// The client will validate the server certificate against the PKI store.
+    /// If the certificate is not trusted, or isn't issued by a trusted CA, or is revoked, the connection will be rejected.
+    #[default]
+    Validate,
+
+    /// The client will accept any server certificate without validation.
+    /// Note that certificate structure and signature will still be checked,
+    /// but the certificate will not be validated against a PKI store.
+    AcceptAll,
+}
+
+/// Security configuration for the client connection.
+///
+/// By default, the configuration doesn't provide any security.
+/// Any other configuration requires the `crypto` feature to be enabled, otherwise it will panic at runtime.
+#[derive(Debug, Clone, Default)]
+pub struct Security {
+    /// An explicit security mode to use for the connection.
+    /// If not set, the security mode will be determined by the server's capabilities and the client's configuration.
+    /// The preferred mode will be [ua::MessageSecurityMode::SignAndEncrypt](SignAndEncrypt),
+    /// then [ua::MessageSecurityMode::Sign](Sign), then [ua::MessageSecurityMode::None](None).
+    ///
+    /// Note that secure connections require the `crypto` feature to be enabled,
+    /// and the `pki_store` field set to a valid configuration.
+    ///
+    /// By default, no explicit mode is set.
+    pub explicit_mode: Option<ua::MessageSecurityMode>,
 
     /// The Public Key Infracstructure (PKI) store configuration used to initialize the trust chain for certificate validation and revocation checking.
     ///
-    /// This field is mandatory for secure connections.
-    ///
-    /// This is work-in-progress and will be replaced by an actual PKI store configuration.
-    pub pki_store: Option<()>,
-}
-
-impl std::fmt::Debug for Security {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Security")
-            .field("explicit_mode", &self.explicit_mode)
-            .field(
-                "certificate",
-                &format_args!("{} bytes", self.certificate.len()),
-            )
-            .field(
-                "private_key",
-                &format_args!("{} bytes", self.private_key.len()),
-            )
-            .field("pki_store", &self.pki_store)
-            .finish()
-    }
+    /// For secure connections, the store must contain at least an owned certificate and private key.
+    pub pki_store: Option<PkiStore>,
 }
 
 impl Security {
@@ -231,30 +279,16 @@ impl Security {
 
         #[cfg(feature = "crypto")]
         {
-            if self.certificate.is_empty()
-                || self.private_key.is_empty()
-                || self.pki_store.is_none()
-            {
-                Some(ua::MessageSecurityMode::None)
-            } else {
+            if self.pki_store.is_some() {
                 self.explicit_mode
+            } else {
+                Some(ua::MessageSecurityMode::None)
             }
         }
     }
 }
 
-impl Default for Security {
-    fn default() -> Self {
-        Self {
-            explicit_mode: None,
-            certificate: Vec::new(),
-            private_key: Vec::new(),
-            pki_store: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Config {
     /// The endpoint configuration for the OPC UA client.
     /// The URL scheme will determine the stack profile to use for the connection

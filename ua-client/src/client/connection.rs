@@ -4,38 +4,37 @@ use tokio::net;
 use tokio::sync::RwLock;
 use ua_core::ua;
 
-use super::{Client, ClientInner, ClientStack};
-use crate::{Config, config, uasc_binary};
+use super::{ClientInner, ClientStack};
+use crate::{config, uasc_binary};
 
 #[derive(Debug)]
 pub(crate) enum StackConnection {
     TcpUascBinary(net::TcpStream),
 }
 
-impl Client {
-    pub(super) async fn connect_inner(config: Arc<Config>) -> Result<Self, crate::Error> {
-        let endpoint = match &config.endpoint {
+impl super::Connector {
+    pub(super) async fn connect(&self) -> Result<super::Client, crate::Error> {
+        let endpoint = match &self.config.endpoint {
             config::Endpoint::CachedDiscovery { discovery_url } => {
                 let cached = Self::discovery_cache_read(discovery_url).await;
                 let endpoints = match cached {
                     Some(endpoints) => endpoints,
                     None => {
-                        let endpoints =
-                            Self::discover_endpoints(discovery_url, config.clone()).await?;
+                        let endpoints = self.discover_endpoints(discovery_url).await?;
                         Self::discovery_cache_write(discovery_url, &endpoints).await?;
                         endpoints
                     }
                 };
-                Self::choose_endpoint(&config, endpoints)
+                self.choose_endpoint(endpoints)
             }
 
             config::Endpoint::Discovery { discovery_url } => {
-                let endpoints = Self::discover_endpoints(discovery_url, config.clone()).await?;
-                Self::choose_endpoint(&config, endpoints)
+                let endpoints = self.discover_endpoints(discovery_url).await?;
+                self.choose_endpoint(endpoints)
             }
 
             config::Endpoint::Explicit(endpoint) => {
-                if let Some(explicit_mode) = config.security.explicit_mode {
+                if let Some(explicit_mode) = self.config.security.explicit_mode {
                     if endpoint.security_mode != explicit_mode {
                         return Err(crate::Error::InvalidConfig(format!(
                             "Explicit security mode mismatch: endpoint has {:?}, but config has {:?}",
@@ -43,7 +42,7 @@ impl Client {
                         )));
                     }
                 }
-                if let Some(server_app_uri) = &config.server_app_uri {
+                if let Some(server_app_uri) = &self.config.server_app_uri {
                     if endpoint.server.application_uri != *server_app_uri {
                         return Err(crate::Error::InvalidConfig(format!(
                             "Explicit server application URI mismatch: endpoint has {}, but config has {}",
@@ -60,19 +59,23 @@ impl Client {
         })?;
 
         // TODO: handle the case where the cached endpoint is no longer valid
-        Self::connect_inner_endpoint(config, endpoint, None).await
+        self.connect_inner_endpoint(endpoint, None).await
     }
 
     fn choose_endpoint(
-        config: &Config,
+        &self,
         endpoints: Vec<ua::EndpointDescription>,
     ) -> Option<ua::EndpointDescription> {
-        let scheme = config.endpoint.scheme()?;
+        let scheme = self.config.endpoint.scheme()?;
 
-        let explicit_mode = config.security.effective_explicit_mode();
+        let explicit_mode = self.config.security.effective_explicit_mode();
 
-        let compatible_security_policies =
-            ua_security::policies_compatible_with_certificate(&config.security.certificate);
+        let compatible_security_policies: &[&str] = self
+            .ock
+            .as_ref()
+            .map_or(&[ua_security::NONE_POLICY_URI], |ock| {
+                ock.compatible_policies()
+            });
 
         let mut compatible_endpoints = endpoints
             .into_iter()
@@ -91,10 +94,10 @@ impl Client {
     }
 
     pub(super) async fn connect_inner_endpoint(
-        config: Arc<Config>,
+        &self,
         endpoint: ua::EndpointDescription,
         conn: Option<(String, StackConnection)>,
-    ) -> Result<Self, crate::Error> {
+    ) -> Result<super::Client, crate::Error> {
         if !endpoint.endpoint_url.starts_with("opc.tcp://") {
             return Err(crate::Error::InvalidConfig(format!(
                 "Unsupported endpoint URL scheme: {}",
@@ -114,19 +117,21 @@ impl Client {
         let (read_half, write_half) = stream.into_split();
 
         let stack =
-            uasc_binary::Client::connect(config.clone(), write_half, read_half, endpoint).await?;
+            uasc_binary::Client::connect(self.config.clone(), self.ock.as_ref().cloned(), write_half, read_half, endpoint).await?;
 
         let state = super::State { session: None };
 
-        Ok(Self {
+        Ok(super::Client {
             inner: Arc::new(ClientInner {
-                config,
+                config: self.config.clone(),
                 state: RwLock::new(state),
                 stack: ClientStack::TcpUascBinary(stack),
             }),
         })
     }
+}
 
+impl super::Client {
     /// Close the current conversation with the server and return the underlying connection.
     /// This can be used to open a different secure channel on the same connection.
     pub(super) async fn close_inner(self) -> Result<StackConnection, crate::Error> {
