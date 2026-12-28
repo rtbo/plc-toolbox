@@ -14,58 +14,60 @@ pub(crate) enum StackConnection {
 
 impl Client {
     pub(super) async fn connect_inner(config: Arc<Config>) -> Result<Self, crate::Error> {
-        let endpoint = match &config.discovery {
-            config::Discovery::Cached => {
-                let cached = Self::discovery_cache_read(&config.endpoint_url).await;
+        let endpoint = match &config.endpoint {
+            config::Endpoint::CachedDiscovery { discovery_url } => {
+                let cached = Self::discovery_cache_read(discovery_url).await;
                 let endpoints = match cached {
                     Some(endpoints) => endpoints,
                     None => {
-                        let endpoints = Self::discover_endpoints(config.clone()).await?;
-                        Self::discovery_cache_write(&config.endpoint_url, &endpoints).await?;
+                        let endpoints =
+                            Self::discover_endpoints(discovery_url, config.clone()).await?;
+                        Self::discovery_cache_write(discovery_url, &endpoints).await?;
                         endpoints
                     }
                 };
                 Self::choose_endpoint(&config, endpoints)
             }
-            config::Discovery::Always => {
-                let endpoints = Self::discover_endpoints(config.clone()).await?;
+
+            config::Endpoint::Discovery { discovery_url } => {
+                let endpoints = Self::discover_endpoints(discovery_url, config.clone()).await?;
                 Self::choose_endpoint(&config, endpoints)
             }
 
-            config::Discovery::None { server_certificate } => {
-                let endpoint = ua::EndpointDescription {
-                    endpoint_url: config.endpoint_url.clone(),
-                    security_mode: config
-                        .security
-                        .explicit_mode
-                        .expect("Explicit security mode must be set when discovery is disabled"),
-                    server: ua::ApplicationDescription {
-                        application_uri: config
-                            .server_app_uri
-                            .clone()
-                            .ok_or(ua::StatusCode::BadInvalidArgument)?,
-                        ..Default::default()
-                    },
-                    server_certificate: server_certificate.clone(),
-                    ..Default::default()
-                };
-                Some(endpoint)
+            config::Endpoint::Explicit(endpoint) => {
+                if let Some(explicit_mode) = config.security.explicit_mode {
+                    if endpoint.security_mode != explicit_mode {
+                        return Err(crate::Error::InvalidConfig(format!(
+                            "Explicit security mode mismatch: endpoint has {:?}, but config has {:?}",
+                            endpoint.security_mode, explicit_mode
+                        )));
+                    }
+                }
+                if let Some(server_app_uri) = &config.server_app_uri {
+                    if endpoint.server.application_uri != *server_app_uri {
+                        return Err(crate::Error::InvalidConfig(format!(
+                            "Explicit server application URI mismatch: endpoint has {}, but config has {}",
+                            endpoint.server.application_uri, server_app_uri
+                        )));
+                    }
+                }
+                Some(endpoint.clone())
             }
         };
 
+        let endpoint = endpoint.ok_or_else(|| {
+            crate::Error::InvalidConfig("No compatible endpoint found".to_string())
+        })?;
+
         // TODO: handle the case where the cached endpoint is no longer valid
-        Self::connect_inner_endpoint(config, endpoint.ok_or(ua::StatusCode::BadNoMatch)?, None)
-            .await
+        Self::connect_inner_endpoint(config, endpoint, None).await
     }
 
     fn choose_endpoint(
         config: &Config,
         endpoints: Vec<ua::EndpointDescription>,
     ) -> Option<ua::EndpointDescription> {
-        let scheme = config
-            .endpoint_url
-            .find("://")
-            .map(|i| &config.endpoint_url[..i])?;
+        let scheme = config.endpoint.scheme()?;
 
         let explicit_mode = config.security.effective_explicit_mode();
 
@@ -94,7 +96,10 @@ impl Client {
         conn: Option<(String, StackConnection)>,
     ) -> Result<Self, crate::Error> {
         if !endpoint.endpoint_url.starts_with("opc.tcp://") {
-            return Err(ua::StatusCode::BadInvalidArgument.into());
+            return Err(crate::Error::InvalidConfig(format!(
+                "Unsupported endpoint URL scheme: {}",
+                endpoint.endpoint_url
+            )));
         }
         let stream = match conn {
             Some((url, StackConnection::TcpUascBinary(stream))) if url == endpoint.endpoint_url => {

@@ -7,20 +7,20 @@ use crate::{Client, Config};
 
 impl Client {
     pub(crate) async fn discover_endpoints(
+        discovery_url: &str,
         config: Arc<Config>,
     ) -> Result<Vec<ua::EndpointDescription>, crate::Error> {
-        let endpoint_url = config.endpoint_url.clone();
         let endpoint = ua::EndpointDescription {
-            endpoint_url: endpoint_url.clone(),
+            endpoint_url: discovery_url.to_string(),
             security_mode: ua::MessageSecurityMode::None,
             ..Default::default()
         };
         let mut client = Self::connect_inner_endpoint(config.clone(), endpoint, None).await?;
-        let servers = client.find_servers(endpoint_url.clone()).await?;
+        let servers = client.find_servers(discovery_url.to_string()).await?;
         let server_url =
-            find_server_url(&servers, &endpoint_url, &config).ok_or(ua::StatusCode::BadNoMatch)?;
+            find_server_url(&servers, &discovery_url, &config).ok_or(ua::StatusCode::BadNoMatch)?;
 
-        if server_url != endpoint_url {
+        if server_url != discovery_url {
             let endpoint = ua::EndpointDescription {
                 endpoint_url: server_url.to_string(),
                 security_mode: ua::MessageSecurityMode::None,
@@ -35,19 +35,19 @@ impl Client {
         client.get_endpoints(server_url.to_string()).await
     }
 
-    fn discovery_cache_file(endpoint_url: &str) -> Option<std::path::PathBuf> {
+    fn discovery_cache_file(discovery_url: &str) -> Option<std::path::PathBuf> {
         let mut path = dirs::cache_dir()?;
         path.push("ua-client");
         path.push("discovery");
-        let hash = md5::compute(endpoint_url);
+        let hash = md5::compute(discovery_url);
         path.push(format!("{:x}.bin", hash));
         Some(path)
     }
 
     pub(crate) async fn discovery_cache_read(
-        endpoint_url: &str,
+        discovery_url: &str,
     ) -> Option<Vec<ua::EndpointDescription>> {
-        let path = Self::discovery_cache_file(endpoint_url)?;
+        let path = Self::discovery_cache_file(discovery_url)?;
         if !path.exists() {
             return None;
         }
@@ -58,10 +58,10 @@ impl Client {
     }
 
     pub(crate) async fn discovery_cache_write(
-        endpoint_url: &str,
+        discovery_url: &str,
         endpoints: &[ua::EndpointDescription],
     ) -> Result<(), std::io::Error> {
-        let path = Self::discovery_cache_file(endpoint_url).ok_or(std::io::ErrorKind::NotFound)?;
+        let path = Self::discovery_cache_file(discovery_url).ok_or(std::io::ErrorKind::NotFound)?;
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }

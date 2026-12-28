@@ -86,24 +86,57 @@ impl Default for Buffer {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
-pub enum Discovery {
-    /// Perform endpoint discovery, unless final endpoint information is already cached.
-    /// The [`Config::endpoint_url`] field will be used as URL for the discovery server and will be
-    /// used as key for caching the discovery result.
-    #[default]
-    Cached,
-    /// Always perform endpoint discovery, regardless of cached information.
-    /// The [`Config::endpoint_url`] field will be used as URL for the discovery server.
-    Always,
-    /// Do not perform endpoint discovery.
-    /// The [`Config::endpoint_url`] field will be used as URL for final server endpoint.
-    /// The client must provide all the necessary information manually.
-    None {
-        /// The server certificate to use for the connection.
-        /// Can be empty for connections without security.
-        server_certificate: Vec<u8>,
-    },
+/// The endpoint configuration for the OPC UA client.
+///
+/// Typically, a client will perform endpoint discovery without security, and open a secure channel with the server using the discovered endpoint description.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Endpoint {
+    /// The endpoint will be discovered at the given URL and cached for future connections.
+    /// The URL is used as key for caching the discovery result.
+    CachedDiscovery { discovery_url: String },
+    /// The endpoint will be discovered at the given URL.
+    Discovery { discovery_url: String },
+    /// The endpoint description is provided explicitly by the user.
+    /// This avoids the discovery process and allows to connect to a server that doesn't support discovery.
+    /// It also allows to establish a secure channel right away without having to perform discovery first.
+    Explicit(ua::EndpointDescription),
+}
+
+impl Default for Endpoint {
+    fn default() -> Self {
+        Self::Explicit(Default::default())
+    }
+}
+
+impl From<&str> for Endpoint {
+    fn from(url: &str) -> Self {
+        Self::CachedDiscovery {
+            discovery_url: url.to_string(),
+        }
+    }
+}
+
+impl From<String> for Endpoint {
+    fn from(url: String) -> Self {
+        Self::CachedDiscovery { discovery_url: url }
+    }
+}
+
+impl Endpoint {
+    /// The URL of the endpoint configuration, either the discovery URL or the explicit endpoint URL.
+    pub fn url(&self) -> &str {
+        match self {
+            Self::CachedDiscovery { discovery_url } => discovery_url,
+            Self::Discovery { discovery_url } => discovery_url,
+            Self::Explicit(endpoint) => &endpoint.endpoint_url,
+        }
+    }
+
+    /// The URL scheme of the endpoint configuration, either the discovery URL or the explicit endpoint URL.
+    pub fn scheme(&self) -> Option<&str> {
+        let url = self.url();
+        url.find("://").map(|i| &url[..i])
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -148,7 +181,7 @@ pub struct Security {
     /// Can be empty for connections without security (the default).
     ///
     /// This field is expected to be a DER X.509 encoded certificate.
-    /// You may use the `ua_crypto::der::from_pem` function for basic PEM to DER conversion.
+    /// You may use the `ua_security::crypto::der::from_pem` function for basic PEM to DER conversion.
     ///
     /// When provided, the certificate must be valid and verified by the server during the handshake, otherwise the connection will be rejected.
     /// The URI of the certificate (subject alt name URI) must match the `application_uri` field of the client configuration, otherwise the connection will be rejected.
@@ -159,7 +192,7 @@ pub struct Security {
     /// Can be empty for connections without security (the default).
     ///
     /// This field is expected to be a DER encoded private key.
-    /// You may use the `ua_crypto::der::from_pem` function for basic PEM to DER conversion.
+    /// You may use the `ua_security::crypto::der::from_pem` function for basic PEM to DER conversion.
     ///
     /// The key must correspond to the public key of the certificate provided in the `certificate` field.
     pub private_key: Vec<u8>,
@@ -176,8 +209,14 @@ impl std::fmt::Debug for Security {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Security")
             .field("explicit_mode", &self.explicit_mode)
-            .field( "certificate", &format_args!("{} bytes", self.certificate.len()))
-            .field("private_key", &format_args!("{} bytes", self.private_key.len()))
+            .field(
+                "certificate",
+                &format_args!("{} bytes", self.certificate.len()),
+            )
+            .field(
+                "private_key",
+                &format_args!("{} bytes", self.private_key.len()),
+            )
             .field("pki_store", &self.pki_store)
             .finish()
     }
@@ -217,16 +256,12 @@ impl Default for Security {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// The endpoint URL of the OPC UA server to connect to.
+    /// The endpoint configuration for the OPC UA client.
     /// The URL scheme will determine the stack profile to use for the connection
-    pub endpoint_url: String,
+    pub endpoint: Endpoint,
 
     /// The URI of the client application.
     pub application_uri: String,
-
-    /// The discovery mode to use for the connection.
-    /// The default is `Discovery::Cached`.
-    pub discovery: Discovery,
 
     /// The security configuration for the connection.
     pub security: Security,
@@ -260,10 +295,9 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            endpoint_url: String::new(),
+            endpoint: Default::default(),
             application_uri: "urn:unconfigured-client".to_string(),
             security: Security::default(),
-            discovery: Discovery::default(),
             server_app_uri: None,
             timeout: Timeout::default(),
             buffer: Buffer::default(),

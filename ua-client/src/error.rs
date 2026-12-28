@@ -6,6 +6,10 @@ use ua_core::{transport, ua};
 /// An error encountered while communicating with an OPC UA server.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    /// A configuration error in the client.
+    #[error("Invalid configuration: {0}")]
+    InvalidConfig(String),
+    
     /// A status reported by the server or a protocol validation failure.
     #[error(transparent)]
     Status(#[from] ua::StatusCode),

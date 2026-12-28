@@ -110,7 +110,7 @@ where
         let negotiated_buffer_config = config
             .buffer
             .hello_ack(
-                config.endpoint_url.clone(),
+                endpoint.endpoint_url.clone(),
                 &mut send,
                 &mut recv,
                 &decoding_ctx,

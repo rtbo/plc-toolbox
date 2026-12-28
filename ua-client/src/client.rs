@@ -35,6 +35,17 @@ impl Client {
     /// and read the server's namespace array if external namespace decoding is configured.
     pub async fn connect(config: Config) -> Result<Self, crate::Error> {
         let config = Arc::new(config);
+        if config.endpoint.url().is_empty() {
+            return Err(crate::Error::InvalidConfig(
+                "Endpoint URL is empty".to_string(),
+            ));
+        }   
+        if config.endpoint.scheme().is_none() {
+            return Err(crate::Error::InvalidConfig(format!(
+                "Endpoint URL scheme is missing: {}",
+                config.endpoint.url()
+            )));
+        }
 
         let timeout = config.timeout.connection;
 

@@ -10,12 +10,15 @@ pub enum SendError {
     /// An I/O error (e.g. remote socket closed).
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
+    
     /// A mismatch between buffer length and chunk length encoded in the message
     #[error("Data length mismatch (buffer: {buffer} bytes, encoded in msg: {encoded} bytes)")]
     LengthMismatch { buffer: usize, encoded: usize },
+    
     /// The message is too short
     #[error("Message too short ({0} bytes)")]
     MessageTooShort(usize),
+    
     /// The message is too large
     #[error(
         "Message too large for remote application (message has {msg_len} bytes, remote app accepts {remote_buf_len} bytes)"
@@ -32,15 +35,19 @@ pub enum RecvError {
     /// An I/O error (e.g. remote socket closed).
     #[error(transparent)]
     Io(#[from] io::Error),
+    
     /// A transport level error issued by the remote application.
     #[error("Transport error from remote application: {} ({})", .0.code, uacp_reason(.0))]
     Uacp(#[from] uacp::Error),
+    
     /// Error during decoding of UACP error
     #[error("Error duing decoding of transport error ({0})")]
     UacpDecode(binary::DecodingError),
+    
     /// The message is too short
     #[error("The received message is too short ({0} bytes)")]
     MessageTooShort(usize),
+    
     /// The message is too large
     #[error(
         "Received message chunk is too large for allowed size (encoded length: {msg_len}, buffer length: {buf_len})"

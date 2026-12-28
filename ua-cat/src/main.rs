@@ -50,7 +50,7 @@ async fn main() -> std::process::ExitCode {
     };
 
     let config = ua_client::Config {
-        endpoint_url: args.get_option("endpoint").unwrap().to_string(),
+        endpoint: args.get_option("endpoint").unwrap().into(),
         application_uri: "urn:plc-toolbox-testing:client".to_string(),
         ..Default::default()
     };
