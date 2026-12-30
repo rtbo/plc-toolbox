@@ -41,11 +41,17 @@ impl super::Client {
             self.validate_server_signature(&resp.server_signature, &client_nonce)?;
         }
 
+        let client_signature = if self.stack().security_policy().is_none() {
+            Default::default()
+        } else {
+            self.sign_server_data(&resp.server_nonce)
+        };
+        
         let auth_token = resp.authentication_token;
 
         let req = ua::ActivateSessionRequest {
             request_header: requests::auth_req_header(auth_token.clone(), timeout),
-            client_signature: self.sign_server_data(&resp.server_nonce),
+            client_signature,
             ..Default::default()
         };
         let resp = self.send_request_inner(req).await?;
