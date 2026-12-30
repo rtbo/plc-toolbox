@@ -130,9 +130,16 @@ done
 
 # --------------------------------------------------------------- prepare PKI structure
 echo "== Preparing PKI =="
-mkdir --parents "$PKI_DIR/trusted" "$PKI_DIR/issuers"
-cp "$CERTS_DIR/root_ca.pem" "$PKI_DIR/trusted/root_ca.pem"
-cp "$CERTS_DIR/intermediate_ca.pem" "$PKI_DIR/issuers/intermediate_ca.pem"
+mkdir -p "$PKI_DIR/own/certs" "$PKI_DIR/own/private" \
+    "$PKI_DIR/trusted/certs" "$PKI_DIR/issuers/certs"
+    
+cp "$CERTS_DIR/client_signed_by_root.pem" "$PKI_DIR/own/certs"
+cp "$CERTS_DIR/server_signed_by_root.pem" "$PKI_DIR/own/certs"
+cp "$KEYS_DIR/client_key.pem" "$PKI_DIR/own/private"
+cp "$KEYS_DIR/server_key.pem" "$PKI_DIR/own/private"
+cp "$CERTS_DIR/intermediate_ca.pem" "$PKI_DIR/issuers/certs"
+cp "$CERTS_DIR/root_ca.pem" "$PKI_DIR/issuers/certs"
+cp "$CERTS_DIR/root_ca.pem" "$PKI_DIR/trusted/certs"
 
 # --------------------------------------------------------------- synthesis
 cat <<EOF
