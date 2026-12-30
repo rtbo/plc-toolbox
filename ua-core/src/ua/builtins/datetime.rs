@@ -1,4 +1,3 @@
-
 use crate::encoding::binary;
 
 /// OPC/UA DateTime: number of 100ns intervals since 1601-01-01T00:00:00Z.

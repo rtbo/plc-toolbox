@@ -1,11 +1,11 @@
 /// A simple buffer where bytes that can be written to and read from.
 /// Similar to `BytesMut` but with a simpler API, without implicit resize and no reference counting.
-/// 
+///
 /// The buffer has a write head and a read head.
 /// The write head advances when bytes are written to the buffer, and the read head advances when bytes are read from the buffer.
-/// 
+///
 /// All numeric values are put and read in little-endian format.
-/// 
+///
 /// # Safety and soundness
 /// It is asserted in debug builds that the write head never exceeds the buffer size, and that the read head never exceeds the write head.
 /// Althrough there is no such check in release builds, invalid use of this type will not lead to memory unsafety.
@@ -267,7 +267,7 @@ impl Buffer {
     /// The write head is advanced by `n`.
     pub fn fill_n(&mut self, n: usize, b: u8) {
         let next = self.write_head + n;
-        self.inner[self.write_head .. next].fill(b);
+        self.inner[self.write_head..next].fill(b);
         self.write_head = next;
     }
 

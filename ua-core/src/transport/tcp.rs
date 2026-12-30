@@ -1,8 +1,7 @@
 use tokio::{io, net};
 
-use crate::encoding::binary;
-
 use super::{RecvData, SendData};
+use crate::encoding::binary;
 
 pub type SendChunk = super::SendChunk<net::tcp::OwnedWriteHalf>;
 pub type RecvChunk = super::RecvChunk<net::tcp::OwnedReadHalf>;

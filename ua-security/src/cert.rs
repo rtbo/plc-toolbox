@@ -1,9 +1,14 @@
-use std::{fmt, ops::Range};
+use std::fmt;
+use std::ops::Range;
+
 use ua_core::ua;
-use x509_parser::{asn1_rs, error::X509Error, extensions::GeneralName, x509::X509Name};
+use x509_parser::asn1_rs;
+use x509_parser::error::X509Error;
+use x509_parser::extensions::GeneralName;
+use x509_parser::x509::X509Name;
 
 use crate::crypto;
-/// 
+///
 /// Represents the attributes that are mandatory in a OPC/UA certificate
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CertAttribute {
@@ -182,7 +187,7 @@ impl Certificate {
     pub fn from_der(der: Vec<u8>) -> Result<Self, crate::Error> {
         parse_certificate(der)
     }
-    
+
     /// Get the raw DER-encoded bytes of the certificate.
     pub fn as_der(&self) -> &[u8] {
         &self.raw
@@ -226,7 +231,6 @@ impl Certificate {
         &self.raw[self.spki.clone()]
     }
 
-    /// Panics if the "crypto" feature is not enabled.
     pub fn parse_public_key(&self) -> Result<crate::PublicKey, crate::Error> {
         crate::PublicKey::from_der(self.spki())
     }
@@ -326,7 +330,7 @@ impl RevocationList {
     pub fn from_der(der: Vec<u8>) -> Result<Self, crate::Error> {
         parse_crl(der)
     }
-    
+
     pub fn as_der(&self) -> &[u8] {
         &self.raw
     }
@@ -352,7 +356,6 @@ impl RevocationList {
             })
     }
 }
-
 
 fn parse_crl(der: Vec<u8>) -> Result<RevocationList, crate::Error> {
     let (_, crl) = x509_parser::parse_x509_crl(&der).map_err(|e| crate::Error::Cert(e.into()))?;

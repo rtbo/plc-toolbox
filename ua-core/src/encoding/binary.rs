@@ -30,7 +30,10 @@ pub enum DecodingError {
 }
 
 fn reason_str(reason: &Option<String>) -> String {
-    reason.as_ref().map(|r| format!(" ({})", r)).unwrap_or_default()
+    reason
+        .as_ref()
+        .map(|r| format!(" ({})", r))
+        .unwrap_or_default()
 }
 
 pub trait Encode {
@@ -197,10 +200,7 @@ macro_rules! repr_slice_methods {
 }
 pub(crate) use repr_slice_methods;
 
-pub(crate) fn check_remaining(
-    buf: &mut Buffer,
-    required: usize,
-) -> Result<(), DecodingError> {
+pub(crate) fn check_remaining(buf: &mut Buffer, required: usize) -> Result<(), DecodingError> {
     if buf.readable().len() < required {
         return Err(DecodingError::UnexpectedEof);
     }

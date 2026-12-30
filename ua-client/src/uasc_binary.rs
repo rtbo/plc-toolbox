@@ -195,19 +195,31 @@ where
     }
 
     pub fn local_certificate(&self) -> Option<&ua_security::Certificate> {
-        self.asym_context.as_ref().as_ref().map(|ctx| &ctx.local_certificate)
+        self.asym_context
+            .as_ref()
+            .as_ref()
+            .map(|ctx| &ctx.local_certificate)
     }
 
     pub fn remote_certificate(&self) -> Option<&ua_security::Certificate> {
-        self.asym_context.as_ref().as_ref().map(|ctx| &ctx.remote_certificate)
+        self.asym_context
+            .as_ref()
+            .as_ref()
+            .map(|ctx| &ctx.remote_certificate)
     }
 
     pub fn local_key(&self) -> Option<ua_security::PrivateKeyRef<'_>> {
-        self.asym_context.as_ref().as_ref().map(|ctx| ctx.local_key.as_ref())
+        self.asym_context
+            .as_ref()
+            .as_ref()
+            .map(|ctx| ctx.local_key.as_ref())
     }
 
     pub fn remote_key(&self) -> Option<ua_security::PublicKeyRef<'_>> {
-        self.asym_context.as_ref().as_ref().map(|ctx| ctx.remote_key.as_ref())
+        self.asym_context
+            .as_ref()
+            .as_ref()
+            .map(|ctx| ctx.remote_key.as_ref())
     }
 
     /// Send the CloseSecureChannel request to the server,

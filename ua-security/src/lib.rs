@@ -29,6 +29,9 @@ pub mod pki {
     pub use super::stub::pki::*;
 }
 
+pub use cert::{Certificate, RevocationList};
+pub use error::Error;
+pub use keys::{PrivateKey, PrivateKeyRef, PublicKey, PublicKeyRef};
 use ua_core::encoding::binary;
 use ua_core::ua;
 
@@ -36,10 +39,6 @@ use ua_core::ua;
 use crate::algos::{Algorithms, AsymSignatureAlgo, SymSignatureAlgo};
 #[cfg(feature = "crypto")]
 use crate::crypto::{AsymSign, AsymVerify};
-
-pub use cert::{Certificate, RevocationList};
-pub use error::Error;
-pub use keys::{PrivateKey, PrivateKeyRef, PublicKey, PublicKeyRef};
 
 pub type Result<T> = core::result::Result<T, Error>;
 
@@ -272,7 +271,10 @@ impl SecurityPolicy {
     }
 
     #[cfg(feature = "crypto")]
-    fn sign_session_data_algo<'a, A: AsymSign<'a>>(key: PrivateKeyRef<'a>, msg_parts: &[&[u8]]) -> Vec<u8> {
+    fn sign_session_data_algo<'a, A: AsymSign<'a>>(
+        key: PrivateKeyRef<'a>,
+        msg_parts: &[&[u8]],
+    ) -> Vec<u8> {
         let mut signer = A::new(key);
         for part in msg_parts {
             signer.add_data(part);

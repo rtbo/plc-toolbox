@@ -18,7 +18,7 @@ pub mod keys {
     /// Stub implementation of the keys module when the "crypto" feature is disabled.
     pub struct PrivateKey(());
     pub struct PrivateKeyRef<'a>(std::marker::PhantomData<&'a ()>);
-    
+
     pub struct PublicKey(());
     pub struct PublicKeyRef<'a>(std::marker::PhantomData<&'a ()>);
 }

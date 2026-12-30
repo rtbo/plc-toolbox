@@ -8,7 +8,9 @@ pub struct RsaPkcs1v15Verify<'a, D> {
     hasher: D,
 }
 
-impl<'a, D: digest::Digest + rsa::pkcs8::AssociatedOid> super::AsymVerify<'a> for RsaPkcs1v15Verify<'a, D> {
+impl<'a, D: digest::Digest + rsa::pkcs8::AssociatedOid> super::AsymVerify<'a>
+    for RsaPkcs1v15Verify<'a, D>
+{
     fn new(key: crate::PublicKeyRef<'a>) -> Self {
         let key = key.as_rsa();
         Self {
@@ -35,7 +37,9 @@ pub struct RsaPkcs1v15Sign<'a, D> {
     hasher: D,
 }
 
-impl<'a, D: digest::Digest + rsa::pkcs8::AssociatedOid> super::AsymSign<'a> for RsaPkcs1v15Sign<'a, D> {
+impl<'a, D: digest::Digest + rsa::pkcs8::AssociatedOid> super::AsymSign<'a>
+    for RsaPkcs1v15Sign<'a, D>
+{
     fn new(key: crate::PrivateKeyRef<'a>) -> Self {
         let key = key.as_rsa();
         Self {

@@ -9,27 +9,27 @@ pub enum Error {
     /// A configuration error in the client.
     #[error("Invalid configuration: {0}")]
     InvalidConfig(String),
-    
+
     /// A status reported by the server or a protocol validation failure.
     #[error(transparent)]
     Status(#[from] ua::StatusCode),
-    
+
     /// A failure sending a transport chunk.
     #[error(transparent)]
     Send(Arc<transport::SendError>),
-    
+
     /// A failure receiving a transport chunk, including a UACP error from the server.
     #[error(transparent)]
     Receive(Arc<transport::RecvError>),
-    
+
     /// A failure decoding a message.
     #[error(transparent)]
     Decode(Arc<binary::DecodingError>),
-    
+
     /// An I/O failure outside the transport layer.
     #[error(transparent)]
     Io(Arc<std::io::Error>),
-    
+
     /// A failure in the security layer.
     #[error(transparent)]
     Security(#[from] ua_security::Error),
@@ -40,7 +40,7 @@ pub enum Error {
     /// No matching pair of private key and certificate in the PKI store
     #[error("No matching pair of private key and certificate in the PKI store")]
     NoOwnCertKey,
-    
+
     /// An operation exceeded its configured timeout.
     #[error("Operation timed out")]
     Timeout,
@@ -48,7 +48,7 @@ pub enum Error {
     /// Could not validate the server's signature on the session data.
     #[error("Server signature validation failed")]
     ServerSignatureInvalid,
-    
+
     /// The client connection has already been closed.
     #[error("Connection is closed")]
     ConnectionClosed,

@@ -1,4 +1,5 @@
-use std::{collections::HashMap, path::PathBuf};
+use std::collections::HashMap;
+use std::path::PathBuf;
 
 use ua_core::ua;
 
@@ -191,7 +192,10 @@ impl std::fmt::Debug for MemPkiStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MemPkiStore")
             .field("own_cert", &format_args!("[{} bytes]", self.own_cert.len()))
-            .field("own_key", &format_args!("[{} bytes]", self.own_private_key.get().len()))
+            .field(
+                "own_key",
+                &format_args!("[{} bytes]", self.own_private_key.get().len()),
+            )
             .field(
                 "trusted_certs",
                 &format_args!("[{} certs]", self.trusted_certs.len()),
@@ -213,7 +217,7 @@ impl std::fmt::Debug for MemPkiStore {
 }
 
 /// PKI store configuration for the OPC UA client.
-/// 
+///
 /// It must at least contain a matching pair of own private key and certificate.
 #[derive(Debug, Clone)]
 pub enum PkiStore {

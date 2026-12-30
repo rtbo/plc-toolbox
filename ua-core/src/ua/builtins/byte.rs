@@ -1,4 +1,3 @@
-
 use crate::encoding::binary;
 
 pub type Byte = u8;

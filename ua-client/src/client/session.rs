@@ -46,7 +46,7 @@ impl super::Client {
         } else {
             self.sign_server_data(&resp.server_nonce)
         };
-        
+
         let auth_token = resp.authentication_token;
 
         let req = ua::ActivateSessionRequest {

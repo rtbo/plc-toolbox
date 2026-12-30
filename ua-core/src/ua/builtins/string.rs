@@ -46,8 +46,7 @@ impl binary::Decode for String {
         ctx: &binary::DecodingCtx,
     ) -> Result<Self, binary::DecodingError> {
         let bytes: Vec<u8> = binary::Decode::decode(buf, ctx)?;
-        let str =
-            std::string::String::from_utf8(bytes)?;
+        let str = std::string::String::from_utf8(bytes)?;
         Ok(str)
     }
 }

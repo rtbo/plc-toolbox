@@ -1,4 +1,5 @@
-use rsa::{pkcs8::{DecodePrivateKey, DecodePublicKey}, traits::PublicKeyParts};
+use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey};
+use rsa::traits::PublicKeyParts;
 
 use crate::crypto::KeyInfo;
 
@@ -78,7 +79,7 @@ impl PublicKeyRef<'_> {
             Self::Rsa(key) => key.size(),
         }
     }
-    
+
     pub fn info(&self) -> KeyInfo {
         match self {
             Self::Rsa(key) => {

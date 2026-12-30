@@ -1,4 +1,3 @@
-
 use crate::encoding::binary;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -134,10 +134,9 @@ impl binary::Decode for ExtensionObject<Box<dyn encoding::Value>> {
                     .ok_or(binary::DecodingError::UnregisteredNsIndex(ns_index))?;
                 let body = decoding_fn(
                     buf,
-                    header
-                        .type_id
-                        .numeric_identifier()
-                        .ok_or_else(|| binary::DecodingError::NonNumericId(header.type_id.clone()))?,
+                    header.type_id.numeric_identifier().ok_or_else(|| {
+                        binary::DecodingError::NonNumericId(header.type_id.clone())
+                    })?,
                     ctx,
                 )?;
                 Ok(ExtensionObject {

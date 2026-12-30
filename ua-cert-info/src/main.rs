@@ -1,6 +1,4 @@
-use std::env;
-use std::fs;
-use std::process;
+use std::{env, fs, process};
 
 use x509_parser::extensions::{GeneralName, ParsedExtension};
 use x509_parser::prelude::*;
@@ -62,10 +60,7 @@ fn print_opcua_cert_info(der_bytes: &[u8]) -> Result<(), String> {
 
     if let Some(sig_oid) = cert.signature_algorithm.algorithm.to_id_string().into() {
         if let Some(iter) = cert.signature_algorithm.algorithm.iter() {
-            let sig_desc = asn1_rs::Oid::from(
-                &iter.collect::<Vec<_>>(),
-            )
-            .ok();
+            let sig_desc = asn1_rs::Oid::from(&iter.collect::<Vec<_>>()).ok();
             let _ = sig_desc;
         }
         println!(
@@ -132,13 +127,16 @@ fn print_opcua_cert_info(der_bytes: &[u8]) -> Result<(), String> {
             x509_parser::public_key::PublicKey::EC(_) => "EC",
             _ => "Unknown",
         };
-        println!("  Algorithm OID           : {} ({})", spki.algorithm.algorithm, algo_name);
+        println!(
+            "  Algorithm OID           : {} ({})",
+            spki.algorithm.algorithm, algo_name
+        );
         println!("  Key size                : {} bits", pubkey.key_size());
     } else {
         println!("  Failed to parse public key: {:?}", pubkey);
         let pubkey_bits =
             spki.subject_public_key.data.len() * 8 - spki.subject_public_key.unused_bits as usize;
-    
+
         println!("  Algorithm OID           : {}", spki.algorithm.algorithm);
         println!("  Total SPKI bytes        : {} bytes", spki.raw.len());
         println!(

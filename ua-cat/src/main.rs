@@ -49,9 +49,9 @@ async fn main() -> std::process::ExitCode {
     #[cfg(feature = "crypto")]
     let config = {
         let mut config = config;
-        let cert_file = args.get_option("certificate"); 
+        let cert_file = args.get_option("certificate");
         let key_file = args.get_option("private-key");
-        
+
         if let (Some(cert_file), Some(key_file)) = (cert_file, key_file) {
             let cert = std::fs::read(cert_file).expect("Failed to read certificate file");
             let key = std::fs::read(key_file).expect("Failed to read private key file");

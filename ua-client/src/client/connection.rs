@@ -116,8 +116,14 @@ impl super::Connector {
 
         let (read_half, write_half) = stream.into_split();
 
-        let stack =
-            uasc_binary::Client::connect(self.config.clone(), self.ock.as_ref().cloned(), write_half, read_half, endpoint).await?;
+        let stack = uasc_binary::Client::connect(
+            self.config.clone(),
+            self.ock.as_ref().cloned(),
+            write_half,
+            read_half,
+            endpoint,
+        )
+        .await?;
 
         let state = super::State { session: None };
 

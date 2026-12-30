@@ -1,8 +1,7 @@
-
 use ua_core::encoding::binary::{self, Encode};
 use ua_core::ua;
 
-use crate::{Config};
+use crate::Config;
 
 impl super::Connector {
     pub(crate) async fn discover_endpoints(
@@ -16,8 +15,8 @@ impl super::Connector {
         };
         let mut client = self.connect_inner_endpoint(endpoint, None).await?;
         let servers = client.find_servers(discovery_url.to_string()).await?;
-        let server_url =
-            find_server_url(&servers, &discovery_url, &self.config).ok_or(ua::StatusCode::BadNoMatch)?;
+        let server_url = find_server_url(&servers, &discovery_url, &self.config)
+            .ok_or(ua::StatusCode::BadNoMatch)?;
 
         if server_url != discovery_url {
             let endpoint = ua::EndpointDescription {
@@ -25,10 +24,7 @@ impl super::Connector {
                 security_mode: ua::MessageSecurityMode::None,
                 ..Default::default()
             };
-            let (_, cl) = tokio::join!(
-                client.close(),
-                self.connect_inner_endpoint(endpoint, None)
-            );
+            let (_, cl) = tokio::join!(client.close(), self.connect_inner_endpoint(endpoint, None));
             client = cl?;
         }
         client.get_endpoints(server_url.to_string()).await

@@ -529,7 +529,7 @@ where
                 let encrypt_start = buf.read_head();
                 buf.reset_read_head(start_signed);
                 buf.transfer_bytes_to(&mut plain_buf, encrypt_start);
-                
+
                 let asym_context = self.asym_context.as_ref().as_ref().unwrap();
 
                 self.security_policy.asym_decrypt_verify_unpad(

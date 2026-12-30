@@ -1,4 +1,3 @@
-
 use crate::encoding::binary;
 
 pub type Int16 = i16;
