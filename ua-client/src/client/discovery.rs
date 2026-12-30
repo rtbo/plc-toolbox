@@ -7,49 +7,34 @@ use crate::Config;
 impl super::Connector {
     /// Discover the endpoints of the server through the given discovery URL.
     ///
-    /// Returns the endpoint descriptions together with the transport connection
-    /// established during discovery. The discovery secure channel is closed,
-    /// but the connection is returned so it can be reused for the final endpoint
-    /// if it targets the same server.
+    /// Returns the endpoint descriptions together with the client established during discovery.
+    /// The client holds an open discovery secure channel:
+    /// if the final endpoint matches it, the channel is kept,
+    /// otherwise only the transport connection is reused.
     pub(crate) async fn discover_endpoints(
         &self,
         discovery_url: &str,
     ) -> Result<(Vec<ua::EndpointDescription>, PendingConnection), crate::Error> {
-        let endpoint = ua::EndpointDescription {
-            endpoint_url: discovery_url.to_string(),
-            security_mode: ua::MessageSecurityMode::None,
-            ..Default::default()
-        };
-        let mut client = self.connect_inner_endpoint(endpoint, None).await?;
+        let mut client = self
+            .connect_inner_endpoint(discovery_endpoint(discovery_url), None)
+            .await?;
         let servers = client.find_servers(discovery_url.to_string()).await?;
         let server_url = find_server_url(&servers, &discovery_url, &self.config)
             .ok_or(ua::StatusCode::BadNoMatch)?;
 
         if server_url != discovery_url {
-            let endpoint = ua::EndpointDescription {
-                endpoint_url: server_url.to_string(),
-                security_mode: ua::MessageSecurityMode::None,
-                ..Default::default()
-            };
-            if tcp_authority(discovery_url) == tcp_authority(server_url) {
-                // Both URLs target the same server: close the secure channel
-                // but keep the connection so it can be reused.
-                let conn = client.close_inner().await?;
-                client = self
-                    .connect_inner_endpoint(endpoint, Some(conn))
-                    .await?;
-            } else {
-                let (_, cl) =
-                    tokio::join!(client.close(), self.connect_inner_endpoint(endpoint, None));
-                client = cl?;
-            }
+            let (_, cl) = tokio::join!(
+                client.close(),
+                self.connect_inner_endpoint(discovery_endpoint(server_url), None)
+            );
+            client = cl?;
         }
         let endpoints = client.get_endpoints(server_url.to_string()).await?;
 
-        // Close the discovery secure channel and return the connection,
-        // so it can be reused when opening the final endpoint.
-        let pending_connection = client.close_inner().await?;
-        Ok((endpoints, pending_connection))
+        // Return the client with its discovery secure channel:
+        // if the final endpoint matches it, the channel is kept,
+        // otherwise only the transport connection is reused.
+        Ok((endpoints, PendingConnection::Client(client)))
     }
 
     fn discovery_cache_file(discovery_url: &str) -> Option<std::path::PathBuf> {
@@ -84,6 +69,19 @@ impl super::Connector {
         }
         let buf = endpoints.to_buffer();
         tokio::fs::write(path, buf.readable()).await
+    }
+}
+
+/// Build the endpoint description used to open a discovery secure channel.
+///
+/// Discovery is always performed without security:
+/// security mode `None` and the `None` security policy.
+fn discovery_endpoint(url: &str) -> ua::EndpointDescription {
+    ua::EndpointDescription {
+        endpoint_url: url.to_string(),
+        security_mode: ua::MessageSecurityMode::None,
+        security_policy_uri: ua_security::NONE_POLICY_URI.to_string(),
+        ..Default::default()
     }
 }
 

@@ -92,8 +92,8 @@ impl Client {
     }
 
     /// Get the endpoint URL of the server this client is connected to.
-    /// 
-    /// Can differ from the configured endpoint URL if the server redirected the client 
+    ///
+    /// Can differ from the configured endpoint URL if the server redirected the client
     /// to a different endpoint during discovery.
     pub fn endpoint_url(&self) -> &str {
         &self.inner.endpoint_url

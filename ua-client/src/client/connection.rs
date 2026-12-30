@@ -13,11 +13,36 @@ pub(crate) enum StackConnection {
 }
 
 /// A transport connection tagged with the endpoint URL it was established for.
+pub(crate) type TransportConnection = (String, StackConnection);
+
+/// The intermediate state of the connection process,
+/// carried from the discovery phase to the connection of the final endpoint.
 ///
-/// This carries the intermediate connection state through the connection process,
-/// so an already open connection can be reused when the final endpoint
-/// targets the same server.
-pub(crate) type PendingConnection = (String, StackConnection);
+/// This makes it possible to reuse whatever can be reused:
+/// the whole secure channel if it matches the final endpoint,
+/// or only the transport connection otherwise.
+#[derive(Debug)]
+pub(crate) enum PendingConnection {
+    /// A client with an open secure channel.
+    ///
+    /// The secure channel is kept if it matches the final endpoint,
+    /// otherwise only the transport connection is reused.
+    Client(super::Client),
+    /// A transport connection tagged with the endpoint URL it was dialed from,
+    /// onto which a new secure channel must be opened.
+    Transport(TransportConnection),
+}
+
+impl PendingConnection {
+    /// Close the secure channel if there is one,
+    /// and return the underlying transport connection.
+    async fn into_transport(self) -> Result<TransportConnection, crate::Error> {
+        match self {
+            Self::Client(client) => client.close_inner().await,
+            Self::Transport(conn) => Ok(conn),
+        }
+    }
+}
 
 /// Returns the authority (host and port) of an `opc.tcp://` endpoint URL.
 ///
@@ -27,6 +52,25 @@ pub(crate) fn tcp_authority(endpoint_url: &str) -> &str {
     endpoint_url
         .strip_prefix("opc.tcp://")
         .unwrap_or(endpoint_url)
+}
+
+/// Returns whether the secure channel of the given client matches the final endpoint,
+/// so the client can be used as-is to communicate with that endpoint.
+///
+/// The channel matches when the endpoint URL, the security mode and the security
+/// policy are the same as the ones the channel was opened with.
+/// Discovery channels are always opened without security
+/// (security mode `None` and the `None` security policy).
+fn secure_channel_matches(client: &super::Client, endpoint: &ua::EndpointDescription) -> bool {
+    if client.endpoint_url() != endpoint.endpoint_url
+        || endpoint.security_mode != ua::MessageSecurityMode::None
+    {
+        return false;
+    }
+    let Ok(policy) = ua_security::SecurityPolicy::new(&endpoint.security_policy_uri) else {
+        return false;
+    };
+    client.stack().security_policy() == policy
 }
 
 impl super::Connector {
@@ -111,22 +155,36 @@ impl super::Connector {
 
     /// Connect to the given endpoint.
     ///
-    /// If `conn` is provided and targets the same server (same authority),
-    /// the existing connection is reused instead of opening a new TCP connection.
+    /// If `conn` is provided, whatever can be reused is reused:
+    /// - if it is a client whose secure channel matches the endpoint
+    ///   (same endpoint URL, security mode and policy), the client is returned as-is;
+    /// - otherwise the transport connection is reused when it targets the same server
+    ///   (same authority), instead of opening a new TCP connection.
     pub(super) async fn connect_inner_endpoint(
         &self,
         endpoint: ua::EndpointDescription,
         conn: Option<PendingConnection>,
     ) -> Result<super::Client, crate::Error> {
-
         let endpoint_url = endpoint.endpoint_url.clone();
-        
+
         if !endpoint_url.starts_with("opc.tcp://") {
             return Err(crate::Error::InvalidConfig(format!(
                 "Unsupported endpoint URL scheme: {}",
                 endpoint.endpoint_url
             )));
         }
+        // Keep the secure channel if it already matches the final endpoint,
+        // otherwise reduce the intermediate state to a transport connection.
+        let conn = match conn {
+            Some(PendingConnection::Client(client))
+                if secure_channel_matches(&client, &endpoint) =>
+            {
+                return Ok(client);
+            }
+            Some(conn) => Some(conn.into_transport().await?),
+            None => None,
+        };
+
         let stream = match conn {
             Some((url, StackConnection::TcpUascBinary(stream)))
                 if tcp_authority(&url) == tcp_authority(&endpoint_url) =>
@@ -166,7 +224,7 @@ impl super::Connector {
 impl super::Client {
     /// Close the current conversation with the server and return the underlying connection.
     /// This can be used to open a different secure channel on the same connection.
-    pub(super) async fn close_inner(self) -> Result<PendingConnection, crate::Error> {
+    pub(super) async fn close_inner(self) -> Result<TransportConnection, crate::Error> {
         let endpoint_url = self.endpoint_url().to_string();
         match self.stack() {
             ClientStack::TcpUascBinary(inner) => {
