@@ -36,7 +36,7 @@ impl super::Connector {
                 // but keep the connection so it can be reused.
                 let conn = client.close_inner().await?;
                 client = self
-                    .connect_inner_endpoint(endpoint, Some((discovery_url.to_string(), conn)))
+                    .connect_inner_endpoint(endpoint, Some(conn))
                     .await?;
             } else {
                 let (_, cl) =
@@ -48,8 +48,8 @@ impl super::Connector {
 
         // Close the discovery secure channel and return the connection,
         // so it can be reused when opening the final endpoint.
-        let conn = client.close_inner().await?;
-        Ok((endpoints, (server_url.to_string(), conn)))
+        let pending_connection = client.close_inner().await?;
+        Ok((endpoints, pending_connection))
     }
 
     fn discovery_cache_file(discovery_url: &str) -> Option<std::path::PathBuf> {

@@ -90,6 +90,14 @@ impl Client {
     pub fn config(&self) -> &Config {
         &*self.inner.config
     }
+
+    /// Get the endpoint URL of the server this client is connected to.
+    /// 
+    /// Can differ from the configured endpoint URL if the server redirected the client 
+    /// to a different endpoint during discovery.
+    pub fn endpoint_url(&self) -> &str {
+        &self.inner.endpoint_url
+    }
 }
 
 impl Client {
@@ -236,6 +244,7 @@ struct State {
 #[derive(Debug)]
 struct ClientInner {
     config: Arc<Config>,
+    endpoint_url: String,
     state: RwLock<State>,
     stack: ClientStack,
 }

@@ -118,7 +118,10 @@ impl super::Connector {
         endpoint: ua::EndpointDescription,
         conn: Option<PendingConnection>,
     ) -> Result<super::Client, crate::Error> {
-        if !endpoint.endpoint_url.starts_with("opc.tcp://") {
+
+        let endpoint_url = endpoint.endpoint_url.clone();
+        
+        if !endpoint_url.starts_with("opc.tcp://") {
             return Err(crate::Error::InvalidConfig(format!(
                 "Unsupported endpoint URL scheme: {}",
                 endpoint.endpoint_url
@@ -126,12 +129,12 @@ impl super::Connector {
         }
         let stream = match conn {
             Some((url, StackConnection::TcpUascBinary(stream)))
-                if tcp_authority(&url) == tcp_authority(&endpoint.endpoint_url) =>
+                if tcp_authority(&url) == tcp_authority(&endpoint_url) =>
             {
                 stream
             }
             _ => {
-                let url = tcp_authority(&endpoint.endpoint_url);
+                let url = tcp_authority(&endpoint_url);
                 tokio::net::TcpStream::connect(url).await?
             }
         };
@@ -152,6 +155,7 @@ impl super::Connector {
         Ok(super::Client {
             inner: Arc::new(ClientInner {
                 config: self.config.clone(),
+                endpoint_url,
                 state: RwLock::new(state),
                 stack: ClientStack::TcpUascBinary(stack),
             }),
@@ -162,14 +166,15 @@ impl super::Connector {
 impl super::Client {
     /// Close the current conversation with the server and return the underlying connection.
     /// This can be used to open a different secure channel on the same connection.
-    pub(super) async fn close_inner(self) -> Result<StackConnection, crate::Error> {
+    pub(super) async fn close_inner(self) -> Result<PendingConnection, crate::Error> {
+        let endpoint_url = self.endpoint_url().to_string();
         match self.stack() {
             ClientStack::TcpUascBinary(inner) => {
                 let (write_half, read_half) = inner.close().await?;
                 let stream = write_half
                     .reunite(read_half)
                     .expect("Two TCP halves should be reunited");
-                Ok(StackConnection::TcpUascBinary(stream))
+                Ok((endpoint_url, StackConnection::TcpUascBinary(stream)))
             }
         }
     }
