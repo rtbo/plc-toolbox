@@ -1,13 +1,20 @@
 use ua_core::encoding::binary::{self, Encode};
 use ua_core::ua;
 
+use super::connection::{PendingConnection, tcp_authority};
 use crate::Config;
 
 impl super::Connector {
+    /// Discover the endpoints of the server through the given discovery URL.
+    ///
+    /// Returns the endpoint descriptions together with the transport connection
+    /// established during discovery. The discovery secure channel is closed,
+    /// but the connection is returned so it can be reused for the final endpoint
+    /// if it targets the same server.
     pub(crate) async fn discover_endpoints(
         &self,
         discovery_url: &str,
-    ) -> Result<Vec<ua::EndpointDescription>, crate::Error> {
+    ) -> Result<(Vec<ua::EndpointDescription>, PendingConnection), crate::Error> {
         let endpoint = ua::EndpointDescription {
             endpoint_url: discovery_url.to_string(),
             security_mode: ua::MessageSecurityMode::None,
@@ -24,10 +31,25 @@ impl super::Connector {
                 security_mode: ua::MessageSecurityMode::None,
                 ..Default::default()
             };
-            let (_, cl) = tokio::join!(client.close(), self.connect_inner_endpoint(endpoint, None));
-            client = cl?;
+            if tcp_authority(discovery_url) == tcp_authority(server_url) {
+                // Both URLs target the same server: close the secure channel
+                // but keep the connection so it can be reused.
+                let conn = client.close_inner().await?;
+                client = self
+                    .connect_inner_endpoint(endpoint, Some((discovery_url.to_string(), conn)))
+                    .await?;
+            } else {
+                let (_, cl) =
+                    tokio::join!(client.close(), self.connect_inner_endpoint(endpoint, None));
+                client = cl?;
+            }
         }
-        client.get_endpoints(server_url.to_string()).await
+        let endpoints = client.get_endpoints(server_url.to_string()).await?;
+
+        // Close the discovery secure channel and return the connection,
+        // so it can be reused when opening the final endpoint.
+        let conn = client.close_inner().await?;
+        Ok((endpoints, (server_url.to_string(), conn)))
     }
 
     fn discovery_cache_file(discovery_url: &str) -> Option<std::path::PathBuf> {

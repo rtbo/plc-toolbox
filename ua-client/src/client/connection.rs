@@ -12,25 +12,41 @@ pub(crate) enum StackConnection {
     TcpUascBinary(net::TcpStream),
 }
 
+/// A transport connection tagged with the endpoint URL it was established for.
+///
+/// This carries the intermediate connection state through the connection process,
+/// so an already open connection can be reused when the final endpoint
+/// targets the same server.
+pub(crate) type PendingConnection = (String, StackConnection);
+
+/// Returns the authority (host and port) of an `opc.tcp://` endpoint URL.
+///
+/// This is the part of the URL that is used to open the TCP connection,
+/// so two endpoint URLs with the same authority target the same server.
+pub(crate) fn tcp_authority(endpoint_url: &str) -> &str {
+    endpoint_url
+        .strip_prefix("opc.tcp://")
+        .unwrap_or(endpoint_url)
+}
+
 impl super::Connector {
     pub(super) async fn connect(&self) -> Result<super::Client, crate::Error> {
-        let endpoint = match &self.config.endpoint {
+        let (endpoint, conn) = match &self.config.endpoint {
             config::Endpoint::CachedDiscovery { discovery_url } => {
                 let cached = Self::discovery_cache_read(discovery_url).await;
-                let endpoints = match cached {
-                    Some(endpoints) => endpoints,
+                match cached {
+                    Some(endpoints) => (self.choose_endpoint(endpoints), None),
                     None => {
-                        let endpoints = self.discover_endpoints(discovery_url).await?;
+                        let (endpoints, conn) = self.discover_endpoints(discovery_url).await?;
                         Self::discovery_cache_write(discovery_url, &endpoints).await?;
-                        endpoints
+                        (self.choose_endpoint(endpoints), Some(conn))
                     }
-                };
-                self.choose_endpoint(endpoints)
+                }
             }
 
             config::Endpoint::Discovery { discovery_url } => {
-                let endpoints = self.discover_endpoints(discovery_url).await?;
-                self.choose_endpoint(endpoints)
+                let (endpoints, conn) = self.discover_endpoints(discovery_url).await?;
+                (self.choose_endpoint(endpoints), Some(conn))
             }
 
             config::Endpoint::Explicit(endpoint) => {
@@ -50,7 +66,7 @@ impl super::Connector {
                         )));
                     }
                 }
-                Some(endpoint.clone())
+                (Some(endpoint.clone()), None)
             }
         };
 
@@ -59,7 +75,7 @@ impl super::Connector {
         })?;
 
         // TODO: handle the case where the cached endpoint is no longer valid
-        self.connect_inner_endpoint(endpoint, None).await
+        self.connect_inner_endpoint(endpoint, conn).await
     }
 
     fn choose_endpoint(
@@ -93,10 +109,14 @@ impl super::Connector {
         compatible_endpoints.into_iter().next()
     }
 
+    /// Connect to the given endpoint.
+    ///
+    /// If `conn` is provided and targets the same server (same authority),
+    /// the existing connection is reused instead of opening a new TCP connection.
     pub(super) async fn connect_inner_endpoint(
         &self,
         endpoint: ua::EndpointDescription,
-        conn: Option<(String, StackConnection)>,
+        conn: Option<PendingConnection>,
     ) -> Result<super::Client, crate::Error> {
         if !endpoint.endpoint_url.starts_with("opc.tcp://") {
             return Err(crate::Error::InvalidConfig(format!(
@@ -105,11 +125,13 @@ impl super::Connector {
             )));
         }
         let stream = match conn {
-            Some((url, StackConnection::TcpUascBinary(stream))) if url == endpoint.endpoint_url => {
+            Some((url, StackConnection::TcpUascBinary(stream)))
+                if tcp_authority(&url) == tcp_authority(&endpoint.endpoint_url) =>
+            {
                 stream
             }
             _ => {
-                let url = &endpoint.endpoint_url["opc.tcp://".len()..];
+                let url = tcp_authority(&endpoint.endpoint_url);
                 tokio::net::TcpStream::connect(url).await?
             }
         };
