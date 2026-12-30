@@ -31,8 +31,10 @@ impl PrivateKeyRef<'_> {
             }
         }
     }
+}
 
-    pub(crate) fn as_rsa(&self) -> &rsa::PrivateKey {
+impl<'a> PrivateKeyRef<'a> {
+    pub(crate) fn as_rsa(&self) -> &'a rsa::PrivateKey {
         match self {
             Self::Rsa(key) => key,
         }
@@ -85,8 +87,10 @@ impl PublicKeyRef<'_> {
             }
         }
     }
-    
-    pub(crate) fn as_rsa(&self) -> &rsa::PublicKey {
+}
+
+impl<'a> PublicKeyRef<'a> {
+    pub(crate) fn as_rsa(&self) -> &'a rsa::PublicKey {
         match self {
             Self::Rsa(key) => key,
         }

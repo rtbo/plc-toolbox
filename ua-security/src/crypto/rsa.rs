@@ -1,32 +1,16 @@
 use hmac::digest;
-use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey};
-
-pub fn public_key_from_der_cert(der: &[u8]) -> Result<rsa::PublicKey, crate::Error> {
-    let (_, cert) =
-        x509_parser::parse_x509_certificate(der).map_err(|e| crate::Error::Cert(e.into()))?;
-    let key = rsa::PublicKey::from_public_key_der(cert.tbs_certificate.subject_pki.raw)?;
-    Ok(key)
-}
-
-pub fn private_key_from_der(der: &[u8]) -> Result<rsa::PrivateKey, crate::Error> {
-    let key = rsa::PrivateKey::from_pkcs8_der(der)?;
-    Ok(key)
-}
 
 pub const RSA_PKCS1V15_SHA256_URI: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
 
 #[derive(Debug)]
-pub struct RsaPkcs1v15Verify<D> {
-    key: rsa::PublicKey,
+pub struct RsaPkcs1v15Verify<'a, D> {
+    key: &'a rsa::PublicKey,
     hasher: D,
 }
 
-impl<D: digest::Digest + rsa::pkcs8::AssociatedOid> super::AsymVerify for RsaPkcs1v15Verify<D> {
-    fn new(key: crate::PublicKeyRef<'_>) -> Self {
-        let key = match key {
-            crate::PublicKeyRef::Rsa(key) => key.clone(),
-        };
-
+impl<'a, D: digest::Digest + rsa::pkcs8::AssociatedOid> super::AsymVerify<'a> for RsaPkcs1v15Verify<'a, D> {
+    fn new(key: crate::PublicKeyRef<'a>) -> Self {
+        let key = key.as_rsa();
         Self {
             key,
             hasher: D::new(),
@@ -46,16 +30,14 @@ impl<D: digest::Digest + rsa::pkcs8::AssociatedOid> super::AsymVerify for RsaPkc
 }
 
 #[derive(Debug)]
-pub struct RsaPkcs1v15Sign<D> {
-    key: rsa::PrivateKey,
+pub struct RsaPkcs1v15Sign<'a, D> {
+    key: &'a rsa::PrivateKey,
     hasher: D,
 }
 
-impl<D: digest::Digest + rsa::pkcs8::AssociatedOid> super::AsymSign for RsaPkcs1v15Sign<D> {
-    fn new(key: crate::PrivateKeyRef<'_>) -> Self {
-        let key = match key {
-            crate::PrivateKeyRef::Rsa(key) => key.clone(),
-        };
+impl<'a, D: digest::Digest + rsa::pkcs8::AssociatedOid> super::AsymSign<'a> for RsaPkcs1v15Sign<'a, D> {
+    fn new(key: crate::PrivateKeyRef<'a>) -> Self {
+        let key = key.as_rsa();
         Self {
             key,
             hasher: D::new(),

@@ -230,8 +230,8 @@ impl SecurityPolicy {
     }
 
     #[cfg(feature = "crypto")]
-    fn validate_session_data_signature_algo<A: AsymVerify>(
-        key: PublicKeyRef<'_>,
+    fn validate_session_data_signature_algo<'a, A: AsymVerify<'a>>(
+        key: PublicKeyRef<'a>,
         signature: &[u8],
         msg_parts: &[&[u8]],
     ) -> bool {
@@ -272,7 +272,7 @@ impl SecurityPolicy {
     }
 
     #[cfg(feature = "crypto")]
-    fn sign_session_data_algo<A: AsymSign>(key: PrivateKeyRef<'_>, msg_parts: &[&[u8]]) -> Vec<u8> {
+    fn sign_session_data_algo<'a, A: AsymSign<'a>>(key: PrivateKeyRef<'a>, msg_parts: &[&[u8]]) -> Vec<u8> {
         let mut signer = A::new(key);
         for part in msg_parts {
             signer.add_data(part);
