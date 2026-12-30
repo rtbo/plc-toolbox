@@ -62,7 +62,7 @@ async fn main() -> std::process::ExitCode {
             };
             config.security.pki_store = Some(store.into());
         } else if cert_file.is_some() || key_file.is_some() {
-            eprintln!("Both --certificate and --private-key must be provided together.");
+            eprintln!("--certificate and --private-key must be provided together.");
             return std::process::ExitCode::FAILURE;
         }
         config
