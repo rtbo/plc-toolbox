@@ -68,17 +68,14 @@ impl Store {
         &self.cache().issuer_crls
     }
 
-    pub fn own_cert(&self, app_uri: &str) -> Option<&Certificate> {
+    pub fn app_own_cert(&self, app_uri: &str) -> Option<&Certificate> {
         self.cache()
             .own_certs
             .iter()
             .find(|cert| cert.uri().map(|uri| uri == app_uri).unwrap_or(false))
     }
 
-    pub fn own_cert_key(&self, app_uri: &str) -> crate::Result<Option<OwnCertKey>> {
-        let Some(cert) = self.own_cert(app_uri) else {
-            return Ok(None);
-        };
+    pub fn match_cert_key(&self, cert: &Certificate) -> crate::Result<Option<OwnCertKey>> {
         let pub_key = cert.parse_public_key()?;
         let private_key = self
             .cache()

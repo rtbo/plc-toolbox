@@ -138,8 +138,11 @@ impl Connector {
         let ock: Option<ua_security::OwnCertKey> = pki_store
             .as_ref()
             .map(|store| -> Result<ua_security::OwnCertKey, crate::Error> {
+                let local_cert = store
+                    .app_own_cert(&config.application_uri)
+                    .ok_or(crate::Error::NoAppCertificate)?;
                 store
-                    .own_cert_key(&config.application_uri)?
+                    .match_cert_key(local_cert)?
                     .ok_or(crate::Error::NoOwnCertKey)
             })
             .transpose()?;

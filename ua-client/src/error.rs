@@ -34,6 +34,9 @@ pub enum Error {
     #[error(transparent)]
     Security(#[from] ua_security::Error),
 
+    #[error("Could not find a certificate that matches the application URI in the PKI store")]
+    NoAppCertificate,
+
     /// No matching pair of private key and certificate in the PKI store
     #[error("No matching pair of private key and certificate in the PKI store")]
     NoOwnCertKey,
