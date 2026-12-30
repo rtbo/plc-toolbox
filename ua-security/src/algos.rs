@@ -130,23 +130,14 @@ pub trait Algorithms: Sized {
     ) -> Result<(), crate::Error> {
         let signature_len = Self::AsymSignature::LEN;
         if buf.readable_len() <= signature_len {
-            eprintln!(
-                "Buffer too short for signature verification: readable_len={}, signature_len={}",
-                buf.readable_len(),
-                signature_len
-            );
-            return Err(todo!());
+            return Err(crate::Error::ReceivedBufferTooShort);
         }
         let message_len = buf.readable_len() - signature_len;
         let (message, signature) = buf.split_readable_at(message_len);
         if Self::AsymSignature::verify_msg(remote_key, message, signature) {
             Ok(())
         } else {
-            eprintln!(
-                "Signature verification failed: message_len={}, signature_len={}",
-                message_len, signature_len
-            );
-            Err(todo!())
+            Err(crate::Error::SignatureVerificationFailed)
         }
     }
 
@@ -198,12 +189,9 @@ pub trait Algorithms: Sized {
         let cipher_block_len = Self::AsymEncryption::cipher_block_len(local_key_size);
 
         if (cipher_buf.readable_len() % cipher_block_len) != 0 {
-            eprintln!(
-                "Cipher buffer length is not a multiple of cipher block length: readable_len={}, cipher_block_len={}",
-                cipher_buf.readable_len(),
-                cipher_block_len
-            );
-            return Err(todo!());
+            return Err(crate::Error::BlockSizeMismatch(
+                "Received buffer length is not a multiple of asymmetric cipher block length",
+            ));
         }
 
         for block in cipher_buf.readable().chunks(cipher_block_len) {
@@ -216,11 +204,7 @@ pub trait Algorithms: Sized {
 
         let padding_len = plain_buf.readable()[plain_buf.readable_len() - 1] as usize;
         if padding_len >= plain_block_len {
-            eprintln!(
-                "Padding length is greater than or equal to the block length: padding_len={}, block_len={}",
-                padding_len, plain_block_len
-            );
-            return Err(todo!());
+            return Err(crate::Error::InvalidPaddingLen);
         }
         plain_buf.split_readable_at(plain_buf.readable_len() - 1 - padding_len);
 
@@ -260,23 +244,14 @@ pub trait Algorithms: Sized {
     fn sym_verify(keys: &SymKeys, buf: &mut binary::Buffer) -> Result<(), crate::Error> {
         let signature_len = Self::SymSignature::LEN;
         if buf.readable_len() < signature_len {
-            eprintln!(
-                "Buffer too short for symmetric signature verification: readable_len={}, signature_len={}",
-                buf.readable_len(),
-                signature_len
-            );
-            return Err(todo!());
+            return Err(crate::Error::ReceivedBufferTooShort);
         }
         let message_len = buf.readable_len() - signature_len;
         let (message, signature) = buf.split_readable_at(message_len);
         if Self::SymSignature::verify_msg(keys, message, signature) {
             Ok(())
         } else {
-            eprintln!(
-                "Symmetric signature verification failed: message_len={}, signature_len={}",
-                message_len, signature_len
-            );
-            Err(todo!())
+            Err(crate::Error::SignatureVerificationFailed)
         }
     }
 
@@ -305,12 +280,9 @@ pub trait Algorithms: Sized {
 
         let encrypted = &mut buf.readable_mut()[encrypt_start..];
         if (encrypted.len() % block_len) != 0 {
-            eprintln!(
-                "Encrypted buffer length is not a multiple of block length: encrypted_len={}, block_len={}",
-                encrypted.len(),
-                block_len
-            );
-            return Err(todo!());
+            return Err(crate::Error::BlockSizeMismatch(
+                "Received buffer length is not a multiple of symmetric cipher block length",
+            ));
         }
         Self::SymEncryption::decrypt_msg(keys, encrypted);
 

@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
     #[error("Unsupported policy: {0}")]
@@ -7,6 +5,18 @@ pub enum Error {
 
     #[error("Unsupported algorithm: {0}")]
     UnsupportedAlgorithm(String),
+
+    #[error("Block size mismatch: {0}")]
+    BlockSizeMismatch(&'static str),
+
+    #[error("Invalid padding length")]
+    InvalidPaddingLen,
+
+    #[error("Received buffer is too short")]
+    ReceivedBufferTooShort,
+
+    #[error("Signature verification failed")]
+    SignatureVerificationFailed,
 
     #[cfg(feature = "crypto")]
     #[error("PKI error: {0}")]
@@ -23,18 +33,4 @@ pub enum Error {
     #[cfg(feature = "crypto")]
     #[error("Failed to parse private key: {0}")]
     PrivateKeyParseError(#[from] rsa::pkcs8::Error),
-
-    /// An I/O failure while accessing a PKI store on the file system.
-    #[error(transparent)]
-    Io(Arc<std::io::Error>),
-
-    /// The reject channel of a memory PKI store is closed.
-    #[error("The rejected certificates channel is closed")]
-    RejectChannelClosed,
-}
-
-impl From<std::io::Error> for Error {
-    fn from(error: std::io::Error) -> Self {
-        Self::Io(Arc::new(error))
-    }
 }
