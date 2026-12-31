@@ -15,6 +15,9 @@ pub enum Error {
     #[error("Received buffer is too short")]
     ReceivedBufferTooShort,
 
+    #[error("Key type mismatch with algorithm")]
+    KeyTypeMismatch,
+
     #[error("Signature verification failed")]
     SignatureVerificationFailed,
 

@@ -31,6 +31,17 @@ impl<'a, D: digest::Digest + rsa::pkcs8::AssociatedOid> super::AsymVerify<'a>
     }
 }
 
+impl <'a, D: digest::Digest + rsa::pkcs8::AssociatedOid> RsaPkcs1v15Verify<'a, D> {
+    pub fn try_new(key: crate::PublicKeyRef<'a>) -> Option<Self> {
+        match key {
+            crate::PublicKeyRef::Rsa(rsa_key) => Some(Self {
+                key: rsa_key,
+                hasher: D::new(),
+            }),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct RsaPkcs1v15Sign<'a, D> {
     key: &'a rsa::PrivateKey,

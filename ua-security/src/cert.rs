@@ -8,7 +8,7 @@ use x509_parser::extensions::GeneralName;
 use x509_parser::oid_registry::OID_PKCS1_SHA256WITHRSA;
 use x509_parser::x509::X509Name;
 
-use crate::crypto;
+use crate::crypto::{self, AsymVerify};
 ///
 /// Represents the attributes that are mandatory in a OPC/UA certificate
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,7 +231,8 @@ impl CertParts {
             .subslice_range(tbs_cert.as_ref())
             .expect("tbs range should be valid");
 
-        let signature_algorithm = SignatureAlgorithm::try_from(&cert.signature_algorithm.algorithm)?;
+        let signature_algorithm =
+            SignatureAlgorithm::try_from(&cert.signature_algorithm.algorithm)?;
 
         let signature = der
             .subslice_range(cert.signature_value.as_ref())
@@ -312,8 +313,16 @@ pub trait CertificateParts {
         &self.as_der()[self.parts().serial]
     }
 
+    /// Returns the validity period of the certificate as a tuple of (not_before, not_after).
     fn validity(&self) -> (ua::DateTime, ua::DateTime) {
         self.parts().validity
+    }
+
+    /// Check if the certificate is currently valid based on its validity period.
+    fn is_valid(&self) -> bool {
+        let (not_before, not_after) = self.validity();
+        let now = ua::DateTime::now();
+        now >= not_before && now <= not_after
     }
 
     fn uri(&self) -> Option<&str> {
@@ -325,6 +334,10 @@ pub trait CertificateParts {
 
     fn issuer(&self) -> &DistinguishedName {
         &self.parts().issuer
+    }
+
+    fn is_self_signed(&self) -> bool {
+        self.subject() == self.issuer()
     }
 
     fn host_names(&self) -> impl Iterator<Item = HostName<'_>> {
@@ -361,6 +374,23 @@ pub trait CertificateParts {
 
     fn signature(&self) -> &[u8] {
         &self.as_der()[self.parts().signature]
+    }
+
+    fn verify_signature(&self, public_key: crate::PublicKeyRef<'_>) -> Result<(), crate::Error> {
+        let signature_algorithm = self.signature_algorithm();
+        let tbs = self.tbs();
+        let signature = self.signature();
+
+        match signature_algorithm {
+            SignatureAlgorithm::RsaSha256 => {
+                let verifier = crypto::rsa::RsaPkcs1v15Verify::<sha2::Sha256>::try_new(public_key)
+                    .ok_or(crate::Error::KeyTypeMismatch)?;
+                if !verifier.verify_msg(tbs, signature) {
+                    return Err(crate::Error::SignatureVerificationFailed);
+                }
+            }
+        }
+        Ok(())
     }
 }
 
