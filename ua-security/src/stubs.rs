@@ -27,7 +27,7 @@ pub mod cert {
     /// Stub implementation of the certificate type when the "crypto" feature is disabled.
     #[derive(Debug, Clone)]
     pub struct Certificate(());
-    
+
     impl CertificateParts for Certificate {}
 
     pub trait CertificateParts {

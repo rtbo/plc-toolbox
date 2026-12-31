@@ -31,7 +31,7 @@ impl<'a, D: digest::Digest + rsa::pkcs8::AssociatedOid> super::AsymVerify<'a>
     }
 }
 
-impl <'a, D: digest::Digest + rsa::pkcs8::AssociatedOid> RsaPkcs1v15Verify<'a, D> {
+impl<'a, D: digest::Digest + rsa::pkcs8::AssociatedOid> RsaPkcs1v15Verify<'a, D> {
     pub fn try_new(key: crate::PublicKeyRef<'a>) -> Option<Self> {
         match key {
             crate::PublicKeyRef::Rsa(rsa_key) => Some(Self {

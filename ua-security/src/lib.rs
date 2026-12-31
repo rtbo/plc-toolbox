@@ -1,4 +1,7 @@
-#![cfg_attr(not(feature = "crypto"), allow(dead_code, unused_variables, unused_imports))]
+#![cfg_attr(
+    not(feature = "crypto"),
+    allow(dead_code, unused_variables, unused_imports)
+)]
 
 mod error;
 

@@ -29,7 +29,7 @@ pub fn nonce(len: usize) -> Vec<u8> {
     nonce
 }
 
-pub trait AsymVerify<'a> : Sized {
+pub trait AsymVerify<'a>: Sized {
     fn new(key: crate::PublicKeyRef<'a>) -> Self;
     fn add_data(&mut self, data: &[u8]);
     fn verify(self, signature: &[u8]) -> bool;

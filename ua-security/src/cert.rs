@@ -640,7 +640,7 @@ impl CertificateChain {
     }
 
     /// Remove the last certificate from the chain and return it.
-    /// This method will not remove the last certificate as this type 
+    /// This method will not remove the last certificate as this type
     /// guarantee to contain at least one certificate.
     pub fn pop(&mut self) -> Option<Certificate> {
         if self.len() <= 1 {
@@ -651,7 +651,7 @@ impl CertificateChain {
         Some(Certificate {
             raw: cert_der,
             parts,
-        }) 
+        })
     }
 
     pub fn drain(self) -> impl Iterator<Item = Certificate> {
@@ -660,10 +660,7 @@ impl CertificateChain {
         certs.into_iter().map(move |(offset, parts)| {
             let mut der = next_der.split_off(offset);
             std::mem::swap(&mut der, &mut next_der);
-            Certificate {
-                raw: der,
-                parts,
-            }
+            Certificate { raw: der, parts }
         })
     }
 
