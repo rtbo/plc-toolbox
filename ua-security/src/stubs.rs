@@ -2,8 +2,9 @@
 //! This allows to limit the use of `#[cfg(feature = "crypto")]` compilation guards in crates that use `ua-security`.
 
 pub mod pki {
+    use ua_core::ua;
+
     use crate::OwnCertKey;
-    use crate::cert::Certificate;
 
     /// Stub PKI store struct when the "crypto" feature is disabled.
     ///
@@ -19,10 +20,6 @@ pub mod pki {
             panic!("PKI store is not available when the \"crypto\" feature is disabled");
         }
     }
-}
-
-pub mod cert {
-    use ua_core::ua;
 
     /// Stub implementation of the certificate type when the "crypto" feature is disabled.
     #[derive(Debug, Clone)]

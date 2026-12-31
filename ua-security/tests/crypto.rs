@@ -2,8 +2,7 @@
 #![cfg(feature = "crypto")]
 
 use ua_core::encoding::binary::Buffer;
-use ua_security::cert::{CertificateChain, CertificateParts};
-use ua_security::pki::{MemStore, Store};
+use ua_security::pki::{CertificateChain, CertificateParts, MemStore, Store};
 use ua_security::{Certificate, PrivateKey, PublicKey, SecurityPolicy};
 
 macro_rules! material {

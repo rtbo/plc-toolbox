@@ -14,13 +14,6 @@ pub mod crypto;
 mod stubs;
 
 #[cfg(feature = "crypto")]
-pub mod cert;
-#[cfg(not(feature = "crypto"))]
-pub mod cert {
-    pub use super::stubs::cert::*;
-}
-
-#[cfg(feature = "crypto")]
 pub mod keys;
 #[cfg(not(feature = "crypto"))]
 pub mod keys {
@@ -34,9 +27,9 @@ pub mod pki {
     pub use super::stubs::pki::*;
 }
 
-pub use cert::{Certificate, RevocationList};
 pub use error::{CertAttribute, Error, Result};
 pub use keys::{PrivateKey, PrivateKeyRef, PublicKey, PublicKeyRef};
+pub use pki::{Certificate, RevocationList};
 use ua_core::encoding::binary;
 use ua_core::ua;
 

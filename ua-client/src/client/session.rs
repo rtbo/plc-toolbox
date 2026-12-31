@@ -1,5 +1,5 @@
 use ua_core::ua;
-use ua_security::cert::CertificateParts;
+use ua_security::pki::CertificateParts;
 
 use super::requests;
 use crate::config;

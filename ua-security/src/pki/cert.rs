@@ -1,0 +1,316 @@
+use std::range::Range;
+
+use ua_core::ua;
+use x509_parser::asn1_rs;
+use x509_parser::extensions::GeneralName;
+use x509_parser::oid_registry::OID_PKCS1_SHA256WITHRSA;
+
+use super::DistinguishedName;
+use crate::Error;
+use crate::crypto::{self, AsymVerify};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignatureAlgorithm {
+    /// RSA with SHA-256
+    /// OID: 1.2.840.113549.1.1.11
+    /// OPC/UA URI: http://www.w3.org/2001/04/xmldsig-more#rsa-sha256
+    RsaSha256,
+}
+
+impl TryFrom<&asn1_rs::Oid<'_>> for SignatureAlgorithm {
+    type Error = Error;
+
+    fn try_from(oid: &asn1_rs::Oid<'_>) -> Result<Self, Self::Error> {
+        if oid == &OID_PKCS1_SHA256WITHRSA {
+            Ok(SignatureAlgorithm::RsaSha256)
+        } else {
+            Err(Error::UnsupportedAlgorithm(oid.to_id_string()))
+        }
+    }
+}
+
+pub(super) fn asn1_time_to_ua(time: &x509_parser::time::ASN1Time) -> ua::DateTime {
+    let timestamp = time.timestamp();
+    ua::DateTime::from_unix_timestamp(timestamp)
+}
+
+#[derive(Debug, Clone)]
+enum HostNameRange {
+    Ip(Range<usize>),
+    Dns(Range<usize>),
+}
+
+#[derive(Debug, Clone)]
+pub enum HostName<'a> {
+    Ip(&'a [u8]),
+    Dns(&'a str),
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone)]
+pub struct CertParts {
+    subject: DistinguishedName,
+    serial: Range<usize>,
+    validity: (ua::DateTime, ua::DateTime),
+    uri: Option<Range<usize>>,
+    issuer: DistinguishedName,
+    host_names: Vec<HostNameRange>,
+    spki: Range<usize>,
+    tbs: Range<usize>,
+    signature_algorithm: SignatureAlgorithm,
+    signature: Range<usize>,
+}
+
+impl CertParts {
+    pub(super) fn parse_parts(der: &[u8]) -> Result<(&[u8], Self), Error> {
+        let (rem, cert) = x509_parser::parse_x509_certificate(der)?;
+
+        if cert.tbs_certificate.signature.algorithm != cert.signature_algorithm.algorithm {
+            return Err(Error::SignatureAlgorithmMismatch);
+        }
+
+        let tbs_cert: &x509_parser::certificate::TbsCertificate = &cert;
+        let tbs = der
+            .subslice_range(tbs_cert.as_ref())
+            .expect("tbs range should be valid");
+
+        let signature_algorithm =
+            SignatureAlgorithm::try_from(&cert.signature_algorithm.algorithm)?;
+
+        let signature = der
+            .subslice_range(cert.signature_value.as_ref())
+            .expect("signature range should be valid");
+
+        let subject: DistinguishedName = cert.subject().try_into()?;
+        let issuer: DistinguishedName = cert.issuer().try_into()?;
+
+        let serial = der
+            .subslice_range(cert.raw_serial())
+            .expect("serial number range should be valid");
+
+        let not_before = asn1_time_to_ua(&cert.validity.not_before);
+        let not_after = asn1_time_to_ua(&cert.validity.not_after);
+        let validity = (not_before, not_after);
+
+        let spki = der
+            .subslice_range(cert.public_key().raw)
+            .expect("spki range should be valid");
+
+        let mut uri = None;
+        let mut host_names = Vec::new();
+
+        if let Some(san) = cert.subject_alternative_name()? {
+            for name in &san.value.general_names {
+                match name {
+                    GeneralName::URI(val) => {
+                        uri = Some(
+                            der.subslice_range(val.as_bytes())
+                                .expect("uri range should be valid"),
+                        );
+                    }
+                    GeneralName::IPAddress(bytes) => {
+                        let range = der
+                            .subslice_range(bytes)
+                            .expect("dns name range should be valid");
+                        host_names.push(HostNameRange::Ip(range));
+                    }
+                    GeneralName::DNSName(dns) => {
+                        let range = der
+                            .subslice_range(dns.as_bytes())
+                            .expect("dns name range should be valid");
+                        host_names.push(HostNameRange::Dns(range));
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        Ok((
+            rem,
+            Self {
+                subject,
+                serial,
+                validity,
+                uri,
+                issuer,
+                host_names,
+                spki,
+                tbs,
+                signature_algorithm,
+                signature,
+            },
+        ))
+    }
+}
+
+pub trait CertificateParts {
+    /// Get the raw DER-encoded bytes of the certificate.
+    fn as_der(&self) -> &[u8];
+
+    #[doc(hidden)]
+    fn parts(&self) -> &CertParts;
+
+    fn subject(&self) -> &DistinguishedName {
+        &self.parts().subject
+    }
+
+    fn serial(&self) -> &[u8] {
+        &self.as_der()[self.parts().serial]
+    }
+
+    /// Returns the validity period of the certificate as a tuple of (not_before, not_after).
+    fn validity(&self) -> (ua::DateTime, ua::DateTime) {
+        self.parts().validity
+    }
+
+    /// Check if the certificate is currently valid based on its validity period.
+    fn is_valid(&self) -> bool {
+        let (not_before, not_after) = self.validity();
+        let now = ua::DateTime::now();
+        now >= not_before && now <= not_after
+    }
+
+    fn uri(&self) -> Option<&str> {
+        self.parts()
+            .uri
+            .as_ref()
+            .map(|r| std::str::from_utf8(&self.as_der()[*r]).expect("URI should be valid UTF-8"))
+    }
+
+    fn issuer(&self) -> &DistinguishedName {
+        &self.parts().issuer
+    }
+
+    fn is_self_signed(&self) -> bool {
+        self.subject() == self.issuer()
+    }
+
+    fn host_names(&self) -> impl Iterator<Item = HostName<'_>> {
+        self.parts().host_names.iter().map(move |r| match r {
+            HostNameRange::Ip(r) => HostName::Ip(&self.as_der()[*r]),
+            HostNameRange::Dns(r) => {
+                let dns_str = std::str::from_utf8(&self.as_der()[*r])
+                    .expect("DNS name should be valid UTF-8");
+                HostName::Dns(dns_str)
+            }
+        })
+    }
+
+    fn spki(&self) -> &[u8] {
+        &self.as_der()[self.parts().spki]
+    }
+
+    fn parse_public_key(&self) -> Result<crate::PublicKey, crate::Error> {
+        crate::PublicKey::from_der(self.spki())
+    }
+
+    fn thumbprint(&self) -> [u8; 20] {
+        crypto::sha1_digest(self.as_der()).into()
+    }
+
+    /// Get the TBS (to-be-signed) portion of the certificate.
+    fn tbs(&self) -> &[u8] {
+        &self.as_der()[self.parts().tbs]
+    }
+
+    /// Get the signature algorithm of the certificate.
+    fn signature_algorithm(&self) -> SignatureAlgorithm {
+        self.parts().signature_algorithm
+    }
+
+    /// Get the signature of the certificate.
+    fn signature(&self) -> &[u8] {
+        &self.as_der()[self.parts().signature]
+    }
+
+    fn verify_signature(&self, public_key: crate::PublicKeyRef<'_>) -> Result<(), crate::Error> {
+        let signature_algorithm = self.signature_algorithm();
+        let tbs = self.tbs();
+        let signature = self.signature();
+
+        match signature_algorithm {
+            SignatureAlgorithm::RsaSha256 => {
+                let verifier = crypto::rsa::RsaPkcs1v15Verify::<sha2::Sha256>::try_new(public_key)
+                    .ok_or(crate::Error::KeyTypeMismatch)?;
+                if !verifier.verify_msg(tbs, signature) {
+                    return Err(crate::Error::SignatureVerificationFailed);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A parsed certificate
+///
+/// The "crypto" feature is necessary to actually parse and construct `Certificate`.
+#[derive(Debug, Clone)]
+pub struct Certificate {
+    pub(super) raw: Vec<u8>,
+    pub(super) parts: CertParts,
+}
+
+impl Certificate {
+    pub fn from_der(der: Vec<u8>) -> Result<Self, Error> {
+        let (rem, parts) = CertParts::parse_parts(&der)?;
+
+        if !rem.is_empty() {
+            eprintln!("warning, probably parsing a certificate chain as single certificate");
+        }
+
+        Ok(Self { raw: der, parts })
+    }
+
+    pub fn as_ref(&self) -> CertificateRef<'_> {
+        CertificateRef {
+            raw: &self.raw,
+            parts: &self.parts,
+        }
+    }
+}
+
+impl CertificateParts for Certificate {
+    fn as_der(&self) -> &[u8] {
+        &self.raw
+    }
+
+    fn parts(&self) -> &CertParts {
+        &self.parts
+    }
+}
+
+/// A parsed certificate
+///
+/// The "crypto" feature is necessary to actually parse and construct `Certificate`.
+#[derive(Debug, Clone, Copy)]
+pub struct CertificateRef<'a> {
+    pub(super) raw: &'a [u8],
+    pub(super) parts: &'a CertParts,
+}
+
+impl CertificateRef<'_> {
+    pub fn to_owned(&self) -> Certificate {
+        Certificate {
+            raw: self.raw.to_vec(),
+            parts: self.parts.clone(),
+        }
+    }
+}
+
+impl CertificateParts for CertificateRef<'_> {
+    fn as_der(&self) -> &[u8] {
+        self.raw
+    }
+
+    fn parts(&self) -> &CertParts {
+        self.parts
+    }
+}
+
+impl PartialEq for Certificate {
+    fn eq(&self, rhs: &Self) -> bool {
+        self.raw == rhs.raw
+    }
+}
+
+impl Eq for Certificate {}

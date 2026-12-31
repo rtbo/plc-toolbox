@@ -1,9 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::cert::{CertificateChain, CertificateParts, RevocationList};
+use super::{CertificateChain, CertificateParts, RevocationList};
 use crate::crypto::der;
-use crate::{Certificate, Error, OwnCertKey, PrivateKey, cert};
+use crate::{Certificate, Error, OwnCertKey, PrivateKey};
 
 #[derive(Debug)]
 pub enum Store {
@@ -173,9 +173,7 @@ fn certificate_entries(
     Ok(certs)
 }
 
-fn crl_entries(
-    dir: PathBuf,
-) -> crate::Result<impl Iterator<Item = crate::Result<cert::RevocationList>>> {
+fn crl_entries(dir: PathBuf) -> crate::Result<impl Iterator<Item = crate::Result<RevocationList>>> {
     let certs = file_entries(dir)?.map(|path| {
         let content = fs::read(&path)?;
         let ext = path.extension().and_then(|e| e.to_str());
