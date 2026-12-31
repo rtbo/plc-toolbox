@@ -136,7 +136,7 @@ impl Client {
 
 struct Connector {
     config: Arc<Config>,
-    pki_store: Option<ua_security::pki::Store>,
+    _pki_store: Option<ua_security::pki::Store>,
     ock: Option<ua_security::OwnCertKey>,
 }
 
@@ -157,7 +157,7 @@ impl Connector {
 
         Ok(Self {
             config,
-            pki_store,
+            _pki_store: pki_store,
             ock,
         })
     }

@@ -1,7 +1,7 @@
 use ua_core::encoding::binary::{self, Encode};
 use ua_core::ua;
 
-use super::connection::{PendingConnection, tcp_authority};
+use super::connection::PendingConnection;
 use crate::Config;
 
 impl super::Connector {

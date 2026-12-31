@@ -28,9 +28,6 @@ pub(crate) enum PendingConnection {
     /// The secure channel is kept if it matches the final endpoint,
     /// otherwise only the transport connection is reused.
     Client(super::Client),
-    /// A transport connection tagged with the endpoint URL it was dialed from,
-    /// onto which a new secure channel must be opened.
-    Transport(TransportConnection),
 }
 
 impl PendingConnection {
@@ -39,7 +36,6 @@ impl PendingConnection {
     async fn into_transport(self) -> Result<TransportConnection, crate::Error> {
         match self {
             Self::Client(client) => client.close_inner().await,
-            Self::Transport(conn) => Ok(conn),
         }
     }
 }
