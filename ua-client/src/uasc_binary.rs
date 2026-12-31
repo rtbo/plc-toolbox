@@ -11,6 +11,7 @@ use ua_core::transport::{self, RecvChunk, SendChunk};
 use ua_core::uacp::{self, Msg};
 use ua_core::{BufferPool, ua, uasc};
 use ua_security::SecurityPolicy;
+use ua_security::cert::CertificateParts;
 
 use crate::smallmap::SmallMap;
 use crate::{Config, config, secure_channel};

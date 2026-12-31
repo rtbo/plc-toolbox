@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::cert::RevocationList;
+use crate::cert::{CertificateParts, RevocationList};
 use crate::crypto::der;
 use crate::{Certificate, OwnCertKey, PrivateKey, cert};
 

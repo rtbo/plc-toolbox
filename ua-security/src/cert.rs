@@ -1,5 +1,5 @@
 use std::fmt;
-use std::ops::Range;
+use std::range::Range;
 
 use ua_core::ua;
 use x509_parser::asn1_rs;
@@ -139,10 +139,10 @@ impl TryFrom<&X509Name<'_>> for DistinguishedName {
 
             match abbrev.as_str() {
                 "CN" => {
-                    cn_range = Some(st..end);
+                    cn_range = Some(Range::from(st..end));
                 }
                 "O" => {
-                    o_range = Some(st..end);
+                    o_range = Some(Range::from(st..end));
                 }
                 _ => {}
             }
@@ -159,20 +159,210 @@ impl TryFrom<&X509Name<'_>> for DistinguishedName {
     }
 }
 
+fn asn1_time_to_ua(time: &x509_parser::time::ASN1Time) -> ua::DateTime {
+    let timestamp = time.timestamp();
+    ua::DateTime::from_unix_timestamp(timestamp)
+}
+
+#[derive(Debug, Clone)]
+pub struct CertParts {
+    subject: DistinguishedName,
+    serial: Range<usize>,
+    validity: (ua::DateTime, ua::DateTime),
+    uri: Option<Range<usize>>,
+    issuer: DistinguishedName,
+    dns_names: Vec<Range<usize>>,
+    ips: Vec<Range<usize>>,
+    spki: Range<usize>,
+}
+
+impl CertParts {
+    fn parse_parts(der: &[u8]) -> Result<(usize, Self), crate::Error> {
+        let (rem, cert) = x509_parser::parse_x509_certificate(der)
+            .map_err(|e| crate::Error::Cert(e.into()))?;
+
+        let subject: DistinguishedName = cert.subject().try_into()?;
+        let issuer: DistinguishedName = cert.issuer().try_into()?;
+
+        let serial = der
+            .subslice_range(cert.raw_serial())
+            .expect("serial number range should be valid");
+
+        let not_before = asn1_time_to_ua(&cert.validity.not_before);
+        let not_after = asn1_time_to_ua(&cert.validity.not_after);
+        let validity = (not_before, not_after);
+
+        let spki = der
+            .subslice_range(cert.public_key().raw)
+            .expect("spki range should be valid");
+
+        let mut uri = None;
+        let mut ips = Vec::new();
+        let mut dns_names = Vec::new();
+
+        if let Some(san) = cert
+            .subject_alternative_name()
+            .map_err(|e| crate::Error::Cert(e.into()))?
+        {
+            for name in &san.value.general_names {
+                match name {
+                    GeneralName::URI(val) => {
+                        uri = Some(
+                            der.subslice_range(val.as_bytes())
+                                .expect("uri range should be valid"),
+                        );
+                    }
+                    GeneralName::DNSName(dns) => {
+                        dns_names.push(
+                            der.subslice_range(dns.as_bytes())
+                                .expect("dns name range should be valid"),
+                        );
+                    }
+                    GeneralName::IPAddress(bytes) => {
+                        ips.push(
+                            der.subslice_range(bytes)
+                                .expect("ip address range should be valid"),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        Ok((
+            rem.len(),
+            Self {
+                subject,
+                serial,
+                validity,
+                uri,
+                issuer,
+                dns_names,
+                ips,
+                spki,
+            },
+        ))
+    }
+}
+
+pub trait CertificateParts {
+    /// Get the raw DER-encoded bytes of the certificate.
+    fn as_der(&self) -> &[u8];
+    fn parts(&self) -> &CertParts;
+
+    fn subject(&self) -> &DistinguishedName {
+        &self.parts().subject
+    }
+
+    fn serial(&self) -> &[u8] {
+        &self.as_der()[self.parts().serial]
+    }
+
+    fn validity(&self) -> (ua::DateTime, ua::DateTime) {
+        self.parts().validity
+    }
+
+    fn uri(&self) -> Option<&str> {
+        self.parts()
+            .uri
+            .as_ref()
+            .map(|r| std::str::from_utf8(&self.as_der()[*r]).expect("URI should be valid UTF-8"))
+    }
+
+    fn issuer(&self) -> &DistinguishedName {
+        &self.parts().issuer
+    }
+
+    fn dns_names(&self) -> impl Iterator<Item = &str> {
+        self.parts().dns_names.iter().map(move |r| {
+            std::str::from_utf8(&self.as_der()[*r]).expect("DNS name should be valid UTF-8")
+        })
+    }
+
+    fn ips(&self) -> impl Iterator<Item = &str> {
+        self.parts()
+            .ips
+            .iter()
+            .map(move |r| std::str::from_utf8(&self.as_der()[*r]).unwrap())
+    }
+
+    fn spki(&self) -> &[u8] {
+        &self.as_der()[self.parts().spki]
+    }
+
+    fn parse_public_key(&self) -> Result<crate::PublicKey, crate::Error> {
+        crate::PublicKey::from_der(self.spki())
+    }
+
+    fn thumbprint(&self) -> [u8; 20] {
+        crypto::sha1_digest(self.as_der()).into()
+    }
+}
+
 /// A parsed certificate
 ///
 /// The "crypto" feature is necessary to actually parse and construct `Certificate`.
 #[derive(Debug, Clone)]
 pub struct Certificate {
-    pub(crate) raw: Vec<u8>,
-    pub(crate) subject: DistinguishedName,
-    pub(crate) serial: Range<usize>,
-    pub(crate) validity: (ua::DateTime, ua::DateTime),
-    pub(crate) uri: Option<Range<usize>>,
-    pub(crate) issuer: DistinguishedName,
-    pub(crate) dns_names: Vec<Range<usize>>,
-    pub(crate) ips: Vec<Range<usize>>,
-    pub(crate) spki: Range<usize>,
+    raw: Vec<u8>,
+    parts: CertParts,
+}
+
+impl Certificate {
+    pub fn from_der(der: Vec<u8>) -> Result<Self, crate::Error> {
+        let (rem, parts) = CertParts::parse_parts(&der)?;
+
+        if rem != 0 {
+            eprintln!("warning, probably parsing a certificate chain as single certificate");
+        }
+
+        Ok(Self { raw: der, parts })
+    }
+
+    pub fn as_ref(&self) -> CertificateRef<'_> {
+        CertificateRef {
+            raw: &self.raw,
+            parts: &self.parts,
+        }
+    }
+}
+
+impl CertificateParts for Certificate {
+    fn as_der(&self) -> &[u8] {
+        &self.raw
+    }
+
+    fn parts(&self) -> &CertParts {
+        &self.parts
+    }
+}
+
+/// A parsed certificate
+///
+/// The "crypto" feature is necessary to actually parse and construct `Certificate`.
+#[derive(Debug, Clone)]
+pub struct CertificateRef<'a> {
+    raw: &'a [u8],
+    parts: &'a CertParts,
+}
+
+impl CertificateRef<'_> {
+    pub fn to_owned(&self) -> Certificate {
+        Certificate {
+            raw: self.raw.to_vec(),
+            parts: self.parts.clone(),
+        }
+    }
+}
+
+impl CertificateParts for CertificateRef<'_> {
+    fn as_der(&self) -> &[u8] {
+        self.raw
+    }
+
+    fn parts(&self) -> &CertParts {
+        self.parts
+    }
 }
 
 impl PartialEq for Certificate {
@@ -182,131 +372,6 @@ impl PartialEq for Certificate {
 }
 
 impl Eq for Certificate {}
-
-impl Certificate {
-    pub fn from_der(der: Vec<u8>) -> Result<Self, crate::Error> {
-        parse_certificate(der)
-    }
-
-    /// Get the raw DER-encoded bytes of the certificate.
-    pub fn as_der(&self) -> &[u8] {
-        &self.raw
-    }
-
-    pub fn subject(&self) -> &DistinguishedName {
-        &self.subject
-    }
-
-    pub fn serial(&self) -> &[u8] {
-        &self.raw[self.serial.clone()]
-    }
-
-    pub fn validity(&self) -> (ua::DateTime, ua::DateTime) {
-        self.validity
-    }
-
-    pub fn uri(&self) -> Option<&str> {
-        self.uri
-            .as_ref()
-            .map(|r| std::str::from_utf8(&self.raw[r.clone()]).unwrap())
-    }
-
-    pub fn issuer(&self) -> &DistinguishedName {
-        &self.issuer
-    }
-
-    pub fn dns_names(&self) -> impl Iterator<Item = &str> {
-        self.dns_names
-            .iter()
-            .map(move |r| std::str::from_utf8(&self.raw[r.clone()]).unwrap())
-    }
-
-    pub fn ips(&self) -> impl Iterator<Item = &str> {
-        self.ips
-            .iter()
-            .map(move |r| std::str::from_utf8(&self.raw[r.clone()]).unwrap())
-    }
-
-    pub fn spki(&self) -> &[u8] {
-        &self.raw[self.spki.clone()]
-    }
-
-    pub fn parse_public_key(&self) -> Result<crate::PublicKey, crate::Error> {
-        crate::PublicKey::from_der(self.spki())
-    }
-
-    pub fn thumbprint(&self) -> [u8; 20] {
-        crypto::sha1_digest(&self.raw).into()
-    }
-}
-
-fn asn1_time_to_ua(time: &x509_parser::time::ASN1Time) -> ua::DateTime {
-    let timestamp = time.timestamp();
-    ua::DateTime::from_unix_timestamp(timestamp)
-}
-
-fn parse_certificate(der: Vec<u8>) -> Result<Certificate, crate::Error> {
-    let (_, cert) =
-        x509_parser::parse_x509_certificate(&der).map_err(|e| crate::Error::Cert(e.into()))?;
-
-    let subject: DistinguishedName = cert.subject().try_into()?;
-    let issuer: DistinguishedName = cert.issuer().try_into()?;
-
-    let serial_start = cert.raw_serial().as_ptr() as usize - der.as_ptr() as usize;
-    let serial_end = serial_start + cert.raw_serial().len();
-    let serial = serial_start..serial_end;
-
-    let not_before = asn1_time_to_ua(&cert.validity.not_before);
-    let not_after = asn1_time_to_ua(&cert.validity.not_after);
-    let validity = (not_before, not_after);
-
-    let spki = cert.public_key().raw;
-    let spki_start = spki.as_ptr() as usize - der.as_ptr() as usize;
-    let spki_end = spki_start + spki.len();
-    let spki = spki_start..spki_end;
-
-    let mut uri = None;
-    let mut ips = Vec::new();
-    let mut dns_names = Vec::new();
-
-    if let Some(san) = cert
-        .subject_alternative_name()
-        .map_err(|e| crate::Error::Cert(e.into()))?
-    {
-        for name in &san.value.general_names {
-            match name {
-                GeneralName::URI(val) => {
-                    let start = val.as_ptr() as usize - der.as_ptr() as usize;
-                    let end = start + val.len();
-                    uri = Some(start..end);
-                }
-                GeneralName::DNSName(dns) => {
-                    let start = dns.as_ptr() as usize - der.as_ptr() as usize;
-                    let end = start + dns.len();
-                    dns_names.push(start..end);
-                }
-                GeneralName::IPAddress(bytes) => {
-                    let start = bytes.as_ptr() as usize - der.as_ptr() as usize;
-                    let end = start + bytes.len();
-                    ips.push(start..end);
-                }
-                _ => {}
-            }
-        }
-    }
-
-    Ok(Certificate {
-        raw: der,
-        subject,
-        issuer,
-        serial,
-        spki,
-        ips,
-        dns_names,
-        validity,
-        uri,
-    })
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RevokedCertificate<'a> {
@@ -319,11 +384,11 @@ pub struct RevokedCertificate<'a> {
 /// The "crypto" feature is necessary to actually parse and construct `RevocationList`.
 #[derive(Debug, Clone)]
 pub struct RevocationList {
-    pub(crate) raw: Vec<u8>,
-    pub(crate) issuer: DistinguishedName,
-    pub(crate) last_update: ua::DateTime,
-    pub(crate) next_update: Option<ua::DateTime>,
-    pub(crate) revoked_certificates: Vec<(ua::DateTime, Range<usize>)>,
+    raw: Vec<u8>,
+    issuer: DistinguishedName,
+    last_update: ua::DateTime,
+    next_update: Option<ua::DateTime>,
+    revoked_certificates: Vec<(ua::DateTime, Range<usize>)>,
 }
 
 impl RevocationList {
@@ -351,7 +416,7 @@ impl RevocationList {
         self.revoked_certificates
             .iter()
             .map(|(revocation_date, serial_range)| RevokedCertificate {
-                serial: &self.raw[serial_range.clone()],
+                serial: &self.raw[*serial_range],
                 revocation_date: *revocation_date,
             })
     }
@@ -366,11 +431,11 @@ fn parse_crl(der: Vec<u8>) -> Result<RevocationList, crate::Error> {
     let revoked_certificates = crl
         .iter_revoked_certificates()
         .map(|revoked| {
-            let serial_start = revoked.raw_serial().as_ptr() as usize - der.as_ptr() as usize;
-            let serial_end = serial_start + revoked.raw_serial().len();
-            let serial_range = serial_start..serial_end;
+            let serial = der
+                .subslice_range(revoked.raw_serial())
+                .expect("serial number range should be valid");
             let revocation_date = asn1_time_to_ua(&revoked.revocation_date);
-            (revocation_date, serial_range)
+            (revocation_date, serial)
         })
         .collect();
 
@@ -381,4 +446,40 @@ fn parse_crl(der: Vec<u8>) -> Result<RevocationList, crate::Error> {
         next_update,
         revoked_certificates,
     })
+}
+
+#[derive(Debug, Clone)]
+pub struct CertificateChain {
+    der: Vec<u8>,
+    certs: Vec<(usize, CertParts)>,
+}
+
+impl CertificateChain {
+    pub fn from_der(der: Vec<u8>) -> Result<Self, crate::Error> {
+        let mut parsed_certs = Vec::new();
+        let mut start = 0;
+        let mut remain = der.len();
+        while remain > 0 {
+            let (rem, parts) = CertParts::parse_parts(&der[start..])?;
+            parsed_certs.push((start, parts));
+            start = der.len().saturating_sub(rem);
+            remain = rem;
+        }
+        Ok(Self {
+            der,
+            certs: parsed_certs,
+        })
+    }
+
+    pub fn as_der(&self) -> &[u8] {
+        &self.der
+    }
+
+    pub fn certs(&self) -> impl Iterator<Item = CertificateRef<'_>> {
+        let der = &self.der;
+        self.certs.iter().map(move |parts| CertificateRef {
+            raw: der[parts.0..].as_ref(),
+            parts: &parts.1,
+        })
+    }
 }

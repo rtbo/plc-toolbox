@@ -5,6 +5,7 @@ use ua_core::encoding::binary::{self, Decode, Encode};
 use ua_core::transport::{self, RecvChunk, SendChunk};
 use ua_core::{BufferPool, ua, uasc};
 use ua_security::SecurityPolicy;
+use ua_security::cert::CertificateParts;
 
 #[derive(Debug, Clone)]
 pub(crate) struct AsymContext {
