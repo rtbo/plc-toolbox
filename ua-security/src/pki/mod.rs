@@ -12,6 +12,7 @@ mod chain;
 mod crl;
 #[cfg(feature = "crypto")]
 mod name;
+mod own;
 #[cfg(feature = "crypto")]
 mod store;
 
@@ -23,6 +24,7 @@ pub use chain::CertificateChain;
 pub use crl::RevocationList;
 #[cfg(feature = "crypto")]
 pub use name::DistinguishedName;
+pub use own::{DerPrivKey, OwnCertKey};
 #[cfg(feature = "crypto")]
 pub use store::{FsStore, MemStore, Store};
 

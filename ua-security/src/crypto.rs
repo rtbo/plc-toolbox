@@ -19,13 +19,6 @@ pub fn sha1_digest(data: &[u8]) -> [u8; 20] {
     result.into()
 }
 
-pub fn sha256_digest(data: &[u8]) -> [u8; 32] {
-    use sha2::Digest;
-
-    let result = sha2::Sha256::digest(data);
-    result.into()
-}
-
 pub fn nonce(len: usize) -> Vec<u8> {
     let mut nonce = vec![0u8; len];
     let mut rng = rand::rng();

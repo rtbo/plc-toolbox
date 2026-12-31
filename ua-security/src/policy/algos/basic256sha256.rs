@@ -6,8 +6,6 @@ use crate::crypto::{self, aes, hmac, rsa};
 pub struct Basic256Sha256;
 
 impl super::Algorithms for Basic256Sha256 {
-    const URI: &'static str = crate::BASIC256_SHA256_POLICY_URI;
-
     const SECURE_CHANNEL_NONCE_LEN: usize = 32;
 
     type AsymSign<'a> = rsa::RsaPkcs1v15Sign<'a, Sha256>;

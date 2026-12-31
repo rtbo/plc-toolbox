@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 mod basic256sha256;
 
 pub use basic256sha256::Basic256Sha256;
@@ -26,8 +24,6 @@ impl SymKeys {
 
 /// The set of algorithms of a security policy
 pub trait Algorithms: Sized {
-    const URI: &'static str;
-
     /// The length of the secure channel nonce in bytes
     const SECURE_CHANNEL_NONCE_LEN: usize;
 

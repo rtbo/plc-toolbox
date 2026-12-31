@@ -67,7 +67,7 @@ impl TryFrom<&crate::DerPrivKey> for PrivateKey {
     type Error = crate::Error;
 
     fn try_from(der_priv_key: &crate::DerPrivKey) -> Result<Self, Self::Error> {
-        Self::from_der(&der_priv_key.0)
+        Self::from_der(der_priv_key.get())
     }
 }
 
