@@ -20,11 +20,11 @@ repository = "https://github.com/rtbo/plc-toolbox"
 license = "MIT"
 
 [workspace.dependencies]
-ua-client = { path = "ua-client" }
+ua-client = { path = "ua-client", default-features = false }
 ua-core = { path = "ua-core" }
 ua-macros = { path = "ua-macros" }
 ua-nsc = { path = "ua-nsc" }
-ua-security = { path = "ua-security" }
+ua-security = { path = "ua-security", default-features = false }
 
 anyhow = "1.0.104"
 chrono = "0.4.45"

@@ -8,19 +8,17 @@ license.workspace = true
 [dependencies]
 ua-core.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
 
 aes = { version = "0.9.4", optional = true }
 cbc = { version = "0.2.1", optional = true }
-digest = { version = "0.11.3", optional = true }
+hex = { version = "0.4.3", optional = true }
 hmac = { version = "0.13.0", optional = true }
 rand = { version = "0.10.5", optional = true }
 rsa = { version = "0.10.0", features = ["pkcs1v15"], optional = true }
 sha1 = { version = "0.11.0", optional = true }
 sha2 = { version = "0.11.3", optional = true }
 x509-parser = { workspace = true, optional = true }
-hex = "0.4.3"
 
 [features]
 default = ["crypto"]
-crypto = ["aes", "cbc", "digest", "hmac", "rand", "rsa", "sha1", "sha2", "x509-parser"]
+crypto = ["aes", "cbc", "hex", "hmac", "rand", "rsa", "sha1", "sha2", "x509-parser"]
