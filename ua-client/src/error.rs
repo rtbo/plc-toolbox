@@ -81,3 +81,10 @@ impl From<std::io::Error> for Error {
         Self::Io(Arc::new(error))
     }
 }
+
+#[cfg(feature = "crypto")]
+impl From<ua_security::cert::Error> for Error {
+    fn from(error: ua_security::cert::Error) -> Self {
+        Self::Security(ua_security::Error::Cert(error))
+    }
+}

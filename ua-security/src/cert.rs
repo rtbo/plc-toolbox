@@ -5,6 +5,7 @@ use ua_core::ua;
 use x509_parser::asn1_rs;
 use x509_parser::error::X509Error;
 use x509_parser::extensions::GeneralName;
+use x509_parser::oid_registry::OID_PKCS1_SHA256WITHRSA;
 use x509_parser::x509::X509Name;
 
 use crate::crypto;
@@ -25,6 +26,14 @@ pub enum Error {
     #[error("Incomplete certificate")]
     IncompleteCertificate,
 
+    #[error("Unsupported signature algorithm: {0:?}")]
+    UnsupportedSignatureAlgorithm(String),
+
+    #[error(
+        "Signature algorithm mismatch (TBS signature algorithm does not match the signature algorithm)"
+    )]
+    SignatureAlgorithmMismatch,
+
     #[error("Parse error: {0}")]
     Parse(#[from] x509_parser::error::X509Error),
 
@@ -40,6 +49,26 @@ impl From<x509_parser::nom::Err<x509_parser::error::X509Error>> for Error {
         match err {
             x509_parser::nom::Err::Incomplete(_) => Error::IncompleteCertificate,
             x509_parser::nom::Err::Error(e) | x509_parser::nom::Err::Failure(e) => Error::Parse(e),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignatureAlgorithm {
+    /// RSA with SHA-256
+    /// OID: 1.2.840.113549.1.1.11
+    /// OPC/UA URI: http://www.w3.org/2001/04/xmldsig-more#rsa-sha256
+    RsaSha256,
+}
+
+impl TryFrom<&asn1_rs::Oid<'_>> for SignatureAlgorithm {
+    type Error = Error;
+
+    fn try_from(oid: &asn1_rs::Oid<'_>) -> Result<Self, Self::Error> {
+        if oid == &OID_PKCS1_SHA256WITHRSA {
+            Ok(SignatureAlgorithm::RsaSha256)
+        } else {
+            Err(Error::UnsupportedSignatureAlgorithm(oid.to_id_string()))
         }
     }
 }
@@ -164,21 +193,49 @@ fn asn1_time_to_ua(time: &x509_parser::time::ASN1Time) -> ua::DateTime {
 }
 
 #[derive(Debug, Clone)]
+enum HostNameRange {
+    Ip(Range<usize>),
+    Dns(Range<usize>),
+}
+
+#[derive(Debug, Clone)]
+pub enum HostName<'a> {
+    Ip(&'a [u8]),
+    Dns(&'a str),
+}
+
+#[derive(Debug, Clone)]
 pub struct CertParts {
     subject: DistinguishedName,
     serial: Range<usize>,
     validity: (ua::DateTime, ua::DateTime),
     uri: Option<Range<usize>>,
     issuer: DistinguishedName,
-    dns_names: Vec<Range<usize>>,
-    ips: Vec<Range<usize>>,
+    host_names: Vec<HostNameRange>,
     spki: Range<usize>,
+    tbs: Range<usize>,
+    signature_algorithm: SignatureAlgorithm,
+    signature: Range<usize>,
 }
 
 impl CertParts {
-    fn parse_parts(der: &[u8]) -> Result<(usize, Self), crate::Error> {
-        let (rem, cert) =
-            x509_parser::parse_x509_certificate(der).map_err(|e| crate::Error::Cert(e.into()))?;
+    fn parse_parts(der: &[u8]) -> Result<(&[u8], Self), Error> {
+        let (rem, cert) = x509_parser::parse_x509_certificate(der)?;
+
+        if cert.tbs_certificate.signature.algorithm != cert.signature_algorithm.algorithm {
+            return Err(Error::SignatureAlgorithmMismatch);
+        }
+
+        let tbs_cert: &x509_parser::certificate::TbsCertificate = &cert;
+        let tbs = der
+            .subslice_range(tbs_cert.as_ref())
+            .expect("tbs range should be valid");
+
+        let signature_algorithm = SignatureAlgorithm::try_from(&cert.signature_algorithm.algorithm)?;
+
+        let signature = der
+            .subslice_range(cert.signature_value.as_ref())
+            .expect("signature range should be valid");
 
         let subject: DistinguishedName = cert.subject().try_into()?;
         let issuer: DistinguishedName = cert.issuer().try_into()?;
@@ -196,13 +253,9 @@ impl CertParts {
             .expect("spki range should be valid");
 
         let mut uri = None;
-        let mut ips = Vec::new();
-        let mut dns_names = Vec::new();
+        let mut host_names = Vec::new();
 
-        if let Some(san) = cert
-            .subject_alternative_name()
-            .map_err(|e| crate::Error::Cert(e.into()))?
-        {
+        if let Some(san) = cert.subject_alternative_name()? {
             for name in &san.value.general_names {
                 match name {
                     GeneralName::URI(val) => {
@@ -211,17 +264,17 @@ impl CertParts {
                                 .expect("uri range should be valid"),
                         );
                     }
-                    GeneralName::DNSName(dns) => {
-                        dns_names.push(
-                            der.subslice_range(dns.as_bytes())
-                                .expect("dns name range should be valid"),
-                        );
-                    }
                     GeneralName::IPAddress(bytes) => {
-                        ips.push(
-                            der.subslice_range(bytes)
-                                .expect("ip address range should be valid"),
-                        );
+                        let range = der
+                            .subslice_range(bytes)
+                            .expect("dns name range should be valid");
+                        host_names.push(HostNameRange::Ip(range));
+                    }
+                    GeneralName::DNSName(dns) => {
+                        let range = der
+                            .subslice_range(dns.as_bytes())
+                            .expect("dns name range should be valid");
+                        host_names.push(HostNameRange::Dns(range));
                     }
                     _ => {}
                 }
@@ -229,16 +282,18 @@ impl CertParts {
         }
 
         Ok((
-            rem.len(),
+            rem,
             Self {
                 subject,
                 serial,
                 validity,
                 uri,
                 issuer,
-                dns_names,
-                ips,
+                host_names,
                 spki,
+                tbs,
+                signature_algorithm,
+                signature,
             },
         ))
     }
@@ -272,17 +327,15 @@ pub trait CertificateParts {
         &self.parts().issuer
     }
 
-    fn dns_names(&self) -> impl Iterator<Item = &str> {
-        self.parts().dns_names.iter().map(move |r| {
-            std::str::from_utf8(&self.as_der()[*r]).expect("DNS name should be valid UTF-8")
+    fn host_names(&self) -> impl Iterator<Item = HostName<'_>> {
+        self.parts().host_names.iter().map(move |r| match r {
+            HostNameRange::Ip(r) => HostName::Ip(&self.as_der()[*r]),
+            HostNameRange::Dns(r) => {
+                let dns_str = std::str::from_utf8(&self.as_der()[*r])
+                    .expect("DNS name should be valid UTF-8");
+                HostName::Dns(dns_str)
+            }
         })
-    }
-
-    fn ips(&self) -> impl Iterator<Item = &str> {
-        self.parts()
-            .ips
-            .iter()
-            .map(move |r| std::str::from_utf8(&self.as_der()[*r]).unwrap())
     }
 
     fn spki(&self) -> &[u8] {
@@ -296,6 +349,19 @@ pub trait CertificateParts {
     fn thumbprint(&self) -> [u8; 20] {
         crypto::sha1_digest(self.as_der()).into()
     }
+
+    /// Get the TBS (to-be-signed) portion of the certificate.
+    fn tbs(&self) -> &[u8] {
+        &self.as_der()[self.parts().tbs]
+    }
+
+    fn signature_algorithm(&self) -> SignatureAlgorithm {
+        self.parts().signature_algorithm
+    }
+
+    fn signature(&self) -> &[u8] {
+        &self.as_der()[self.parts().signature]
+    }
 }
 
 /// A parsed certificate
@@ -308,10 +374,10 @@ pub struct Certificate {
 }
 
 impl Certificate {
-    pub fn from_der(der: Vec<u8>) -> Result<Self, crate::Error> {
+    pub fn from_der(der: Vec<u8>) -> Result<Self, Error> {
         let (rem, parts) = CertParts::parse_parts(&der)?;
 
-        if rem != 0 {
+        if !rem.is_empty() {
             eprintln!("warning, probably parsing a certificate chain as single certificate");
         }
 
@@ -391,7 +457,7 @@ pub struct RevocationList {
 }
 
 impl RevocationList {
-    pub fn from_der(der: Vec<u8>) -> Result<Self, crate::Error> {
+    pub fn from_der(der: Vec<u8>) -> Result<Self, Error> {
         parse_crl(der)
     }
 
@@ -421,8 +487,8 @@ impl RevocationList {
     }
 }
 
-fn parse_crl(der: Vec<u8>) -> Result<RevocationList, crate::Error> {
-    let (_, crl) = x509_parser::parse_x509_crl(&der).map_err(|e| crate::Error::Cert(e.into()))?;
+fn parse_crl(der: Vec<u8>) -> Result<RevocationList, Error> {
+    let (_, crl) = x509_parser::parse_x509_crl(&der)?;
 
     let issuer = crl.issuer().try_into()?;
     let last_update = asn1_time_to_ua(&crl.last_update());
@@ -454,14 +520,13 @@ pub struct CertificateChain {
 }
 
 impl CertificateChain {
-    pub fn from_der(der: Vec<u8>) -> Result<Self, crate::Error> {
+    pub fn from_der(der: Vec<u8>) -> Result<Self, Error> {
         let mut parsed_certs = Vec::new();
-        let mut start = 0;
-        let mut remain = der.len();
-        while remain > 0 {
-            let (rem, parts) = CertParts::parse_parts(&der[start..])?;
+        let mut remain = der.as_slice();
+        while !remain.is_empty() {
+            let (rem, parts) = CertParts::parse_parts(remain)?;
+            let start = der.len() - remain.len();
             parsed_certs.push((start, parts));
-            start = der.len().saturating_sub(rem);
             remain = rem;
         }
         Ok(Self {
