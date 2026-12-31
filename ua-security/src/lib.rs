@@ -35,7 +35,7 @@ pub mod pki {
 }
 
 pub use cert::{Certificate, RevocationList};
-pub use error::Error;
+pub use error::{CertAttribute, Error, Result};
 pub use keys::{PrivateKey, PrivateKeyRef, PublicKey, PublicKeyRef};
 use ua_core::encoding::binary;
 use ua_core::ua;
@@ -44,8 +44,6 @@ use ua_core::ua;
 use crate::algos::{Algorithms, AsymSignatureAlgo, SymSignatureAlgo};
 #[cfg(feature = "crypto")]
 use crate::crypto::{AsymSign, AsymVerify};
-
-pub type Result<T> = core::result::Result<T, Error>;
 
 pub const NONE_POLICY_URI: &str = "http://opcfoundation.org/UA/SecurityPolicy#None";
 

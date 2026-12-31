@@ -1,34 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use crate::cert::{CertificateChain, CertificateParts, RevocationList};
 use crate::crypto::der;
-use crate::{Certificate, OwnCertKey, PrivateKey, cert};
-
-#[derive(Debug, Clone, thiserror::Error)]
-pub enum Error {
-    #[error("Folder does not exist or can't be read: {0}")]
-    MissingFolder(PathBuf),
-
-    #[error("I/O error: {0}")]
-    Io(Arc<std::io::Error>),
-
-    #[error("Mismatched certificate and private key: {0}")]
-    MismatchedCertAndKey(String),
-
-    #[error("Failed to parse certificate: {0}")]
-    CertificateParseError(#[from] x509_parser::nom::Err<x509_parser::error::X509Error>),
-
-    #[error("Failed to parse PEM certificate: {0}")]
-    PemParseError(String),
-}
-
-impl From<std::io::Error> for Error {
-    fn from(err: std::io::Error) -> Self {
-        Error::Io(Arc::new(err))
-    }
-}
+use crate::{Certificate, Error, OwnCertKey, PrivateKey, cert};
 
 #[derive(Debug)]
 pub enum Store {
@@ -142,7 +117,7 @@ pub struct FsStore {
 impl FsStore {
     pub fn new(root: PathBuf) -> Result<Self, crate::Error> {
         if !root.exists() {
-            return Err(Error::MissingFolder(root).into());
+            return Err(Error::MissingFolder(root));
         }
         let cache = load_fs_store_cache(&root)?;
         Ok(Self { root, cache })
@@ -185,14 +160,12 @@ fn certificate_entries(
     dir: PathBuf,
 ) -> crate::Result<impl Iterator<Item = crate::Result<Certificate>>> {
     let certs = file_entries(dir)?.map(|path| {
-        let content = fs::read(&path).map_err(self::Error::from)?;
+        let content = fs::read(&path)?;
         let ext = path.extension().and_then(|e| e.to_str());
         let der = match ext {
-            Some("pem") => {
-                der::from_pem(&content).map_err(|e| Error::PemParseError(e.to_string()))?
-            }
+            Some("pem") => der::from_pem(&content)?,
             Some("der") => content,
-            _ => der::from_pem_or_der(content).map_err(|e| Error::PemParseError(e.to_string()))?,
+            _ => der::from_pem_or_der(content)?,
         };
         let cert = Certificate::from_der(der)?;
         Ok(cert)
@@ -204,14 +177,12 @@ fn crl_entries(
     dir: PathBuf,
 ) -> crate::Result<impl Iterator<Item = crate::Result<cert::RevocationList>>> {
     let certs = file_entries(dir)?.map(|path| {
-        let content = fs::read(&path).map_err(self::Error::from)?;
+        let content = fs::read(&path)?;
         let ext = path.extension().and_then(|e| e.to_str());
         let der = match ext {
-            Some("pem") => {
-                der::from_pem(&content).map_err(|e| Error::PemParseError(e.to_string()))?
-            }
+            Some("pem") => der::from_pem(&content)?,
             Some("der") => content,
-            _ => der::from_pem_or_der(content).map_err(|e| Error::PemParseError(e.to_string()))?,
+            _ => der::from_pem_or_der(content)?,
         };
         let cert = RevocationList::from_der(der)?;
         Ok(cert)
@@ -223,15 +194,12 @@ fn load_fs_store_cache(root: &Path) -> crate::Result<MemStore> {
     let own_certs = certificate_entries(root.join("own/certs"))?.collect::<Result<Vec<_>, _>>()?;
     let own_keys = file_entries(root.join("own/private"))?
         .map(|path| {
-            let content = fs::read(&path).map_err(self::Error::from)?;
+            let content = fs::read(&path)?;
             let ext = path.extension().and_then(|e| e.to_str());
             let der = match ext {
-                Some("pem") => {
-                    der::from_pem(&content).map_err(|e| Error::PemParseError(e.to_string()))?
-                }
+                Some("pem") => der::from_pem(&content)?,
                 Some("der") => content,
-                _ => der::from_pem_or_der(content)
-                    .map_err(|e| Error::PemParseError(e.to_string()))?,
+                _ => der::from_pem_or_der(content)?,
             };
             Ok::<_, crate::Error>(PrivateKey::from_der(&der)?)
         })
@@ -266,7 +234,7 @@ impl FsStore {
         }
         let file_name = cert_file_name(&cert);
         let file_path = rejected_dir.join(file_name);
-        fs::write(file_path, cert.as_der()).map_err(self::Error::from)?;
+        fs::write(file_path, cert.as_der())?;
         Ok(())
     }
 }

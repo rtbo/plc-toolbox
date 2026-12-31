@@ -9,58 +9,7 @@ use x509_parser::oid_registry::OID_PKCS1_SHA256WITHRSA;
 use x509_parser::x509::X509Name;
 
 use crate::crypto::{self, AsymVerify};
-///
-/// Represents the attributes that are mandatory in a OPC/UA certificate
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CertAttribute {
-    CommonName,
-    Organization,
-    Uri,
-    SerialNumber,
-    Issuer,
-    Validity,
-}
-
-#[derive(Debug, Clone, thiserror::Error)]
-pub enum Error {
-    #[error("Incomplete certificate")]
-    IncompleteCertificate,
-
-    #[error("Incomplete certificate chain")]
-    IncompleteCertificateChain,
-
-    #[error("Unsupported signature algorithm: {0:?}")]
-    UnsupportedSignatureAlgorithm(String),
-
-    #[error(
-        "Signature algorithm mismatch (TBS signature algorithm does not match the signature algorithm)"
-    )]
-    SignatureAlgorithmMismatch,
-
-    #[error("Inconsitency in certificate chain (expected: \"{expected}\", actual: \"{actual}\")")]
-    InconsitentCertificateChain {
-        expected: DistinguishedName,
-        actual: DistinguishedName,
-    },
-
-    #[error("Parse error: {0}")]
-    Parse(#[from] x509_parser::error::X509Error),
-
-    #[error("Missing certificate attribute: {0:?}")]
-    MissingAttribute(CertAttribute),
-
-    #[error("String attribute not UTF-8")]
-    NotUtf8,
-}
-
-impl From<x509_parser::nom::Err<x509_parser::error::X509Error>> for Error {
-    fn from(err: x509_parser::nom::Err<x509_parser::error::X509Error>) -> Self {
-        match err {
-            x509_parser::nom::Err::Incomplete(_) => Error::IncompleteCertificate,
-            x509_parser::nom::Err::Error(e) | x509_parser::nom::Err::Failure(e) => Error::Parse(e),
-        }
-    }
-}
+use crate::{CertAttribute, Error};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignatureAlgorithm {
@@ -77,7 +26,7 @@ impl TryFrom<&asn1_rs::Oid<'_>> for SignatureAlgorithm {
         if oid == &OID_PKCS1_SHA256WITHRSA {
             Ok(SignatureAlgorithm::RsaSha256)
         } else {
-            Err(Error::UnsupportedSignatureAlgorithm(oid.to_id_string()))
+            Err(Error::UnsupportedAlgorithm(oid.to_id_string()))
         }
     }
 }
@@ -185,8 +134,9 @@ impl TryFrom<&X509Name<'_>> for DistinguishedName {
             }
         }
 
-        let cn_range =
-            cn_range.ok_or_else(|| Error::MissingAttribute(CertAttribute::CommonName))?;
+        let cn_range = cn_range.ok_or(Error::MissingCertificateAttribute(
+            CertAttribute::CommonName,
+        ))?;
 
         Ok(Self {
             repr,
@@ -617,9 +567,9 @@ impl CertificateChain {
         for cert in self.certs() {
             if let Some(prev) = prev_cert {
                 if prev.issuer() != cert.subject() {
-                    return Err(Error::InconsitentCertificateChain {
-                        expected: prev.issuer().clone(),
-                        actual: cert.subject().clone(),
+                    return Err(Error::InconsistentCertificateChain {
+                        expected: prev.issuer().to_string(),
+                        actual: cert.subject().to_string(),
                     });
                 }
             }
@@ -670,7 +620,7 @@ impl CertificateChain {
 
     pub fn verify_signatures(&self) -> Result<(), crate::Error> {
         if !self.is_complete() {
-            return Err(Error::IncompleteCertificateChain.into());
+            return Err(Error::IncompleteCertificateChain);
         }
         for i in 0..self.len() {
             let cert = self.cert(i);
