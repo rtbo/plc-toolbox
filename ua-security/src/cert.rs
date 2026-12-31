@@ -50,12 +50,11 @@ impl From<x509_parser::nom::Err<x509_parser::error::X509Error>> for Error {
 /// The order of the attributes is preserved. This makes it suitable for display and comparison.
 /// The common name (CN) is mandatory, and its position in the string is tracked for easy access.
 ///
-/// The "crypto" feature is necessary to actually parse and construct `DistinguishedName`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DistinguishedName {
-    pub(crate) repr: String,
-    pub(crate) cn_range: Range<usize>,
-    pub(crate) o_range: Option<Range<usize>>,
+    repr: String,
+    cn_range: Range<usize>,
+    o_range: Option<Range<usize>>,
 }
 
 impl DistinguishedName {
@@ -178,8 +177,8 @@ pub struct CertParts {
 
 impl CertParts {
     fn parse_parts(der: &[u8]) -> Result<(usize, Self), crate::Error> {
-        let (rem, cert) = x509_parser::parse_x509_certificate(der)
-            .map_err(|e| crate::Error::Cert(e.into()))?;
+        let (rem, cert) =
+            x509_parser::parse_x509_certificate(der).map_err(|e| crate::Error::Cert(e.into()))?;
 
         let subject: DistinguishedName = cert.subject().try_into()?;
         let issuer: DistinguishedName = cert.issuer().try_into()?;
