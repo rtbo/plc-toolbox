@@ -1,3 +1,5 @@
+#![cfg_attr(not(feature = "crypto"), allow(dead_code, unused_variables, unused_imports))]
+
 mod error;
 
 #[cfg(feature = "crypto")]
@@ -26,7 +28,7 @@ pub mod keys {
 pub mod pki;
 #[cfg(not(feature = "crypto"))]
 pub mod pki {
-    pub use super::stub::pki::*;
+    pub use super::stubs::pki::*;
 }
 
 pub use cert::{Certificate, RevocationList};

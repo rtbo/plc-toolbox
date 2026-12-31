@@ -166,7 +166,7 @@ impl Connector {
 fn create_pki_store(config: &Config) -> Result<Option<ua_security::pki::Store>, crate::Error> {
     #[cfg(not(feature = "crypto"))]
     {
-        if config.security.pki_store.is_set() {
+        if !config.security.pki_store.is_none() {
             return Err(crate::Error::InvalidConfig(
                 "PKI store is not supported when the \"crypto\" feature is disabled".to_string(),
             ));
