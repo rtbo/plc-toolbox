@@ -42,6 +42,9 @@ pub enum Error {
     #[error("Signature verification failed")]
     SignatureVerificationFailed,
 
+    #[error("Decryption failed")]
+    DecryptionFailed,
+
     #[error("Incomplete certificate")]
     IncompleteCertificate,
 

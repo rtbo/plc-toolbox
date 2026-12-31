@@ -29,9 +29,9 @@ use ua_core::encoding::binary;
 use ua_core::ua;
 
 #[cfg(feature = "crypto")]
-use crate::algos::{Algorithms, AsymSignatureAlgo, SymSignatureAlgo};
+use crate::algos::Algorithms;
 #[cfg(feature = "crypto")]
-use crate::crypto::{AsymSign, AsymVerify};
+use crate::crypto::{AsymSign, AsymVerify, SymSignature as _};
 
 pub const NONE_POLICY_URI: &str = "http://opcfoundation.org/UA/SecurityPolicy#None";
 
@@ -173,7 +173,7 @@ impl SecurityPolicy {
             SecurityPolicy::None => None,
             #[cfg(feature = "crypto")]
             SecurityPolicy::Basic256Sha256 => {
-                Some(<algos::Basic256Sha256 as Algorithms>::AsymSignature::URI)
+                Some(<<algos::Basic256Sha256 as Algorithms>::AsymSign<'static> as AsymSign>::URI)
             }
         }
     }
@@ -199,37 +199,27 @@ impl SecurityPolicy {
         match self {
             SecurityPolicy::None => Ok(true),
             #[cfg(feature = "crypto")]
-            _ => {
-                let algo_uri = if signature.algorithm.is_empty() {
-                    self.asym_signature_uri().unwrap_or_default()
-                } else {
-                    &signature.algorithm
-                };
-                match algo_uri {
-                    crypto::rsa::RSA_PKCS1V15_SHA256_URI => {
-                        Ok(Self::validate_session_data_signature_algo::<
-                            crypto::rsa::RsaPkcs1v15Verify<sha2::Sha256>,
-                        >(
-                            key, &signature.signature, msg_parts
-                        ))
-                    }
-                    _ => Err(Error::UnsupportedAlgorithm(algo_uri.to_string())),
-                }
+            SecurityPolicy::Basic256Sha256 => {
+                Self::verify_session_data::<algos::Basic256Sha256>(key, signature, msg_parts)
             }
         }
     }
 
     #[cfg(feature = "crypto")]
-    fn validate_session_data_signature_algo<'a, A: AsymVerify<'a>>(
-        key: PublicKeyRef<'a>,
-        signature: &[u8],
+    fn verify_session_data<A: Algorithms>(
+        key: PublicKeyRef<'_>,
+        signature: &ua::SignatureData,
         msg_parts: &[&[u8]],
-    ) -> bool {
-        let mut verifier = A::new(key);
+    ) -> Result<bool> {
+        let uri = <A::AsymVerify<'_> as AsymVerify>::URI;
+        if !signature.algorithm.is_empty() && signature.algorithm != uri {
+            return Err(Error::UnsupportedAlgorithm(signature.algorithm.clone()));
+        }
+        let mut verifier = A::AsymVerify::new(key);
         for part in msg_parts {
             verifier.add_data(part);
         }
-        verifier.verify(signature)
+        Ok(verifier.verify(&signature.signature))
     }
 
     pub fn sign_session_data(
@@ -243,34 +233,25 @@ impl SecurityPolicy {
                 signature: Vec::new(),
             },
             #[cfg(feature = "crypto")]
-            _ => {
-                let algo_uri = self.asym_signature_uri().unwrap_or_default();
-                let signature = match algo_uri {
-                    crypto::rsa::RSA_PKCS1V15_SHA256_URI => Self::sign_session_data_algo::<
-                        crypto::rsa::RsaPkcs1v15Sign<sha2::Sha256>,
-                    >(key, msg_parts),
-                    _ => {
-                        unreachable!("missing signature algorithm")
-                    }
-                };
-                ua::SignatureData {
-                    algorithm: algo_uri.to_string(),
-                    signature,
-                }
+            SecurityPolicy::Basic256Sha256 => {
+                Self::sign_session_data_algo::<algos::Basic256Sha256>(key, msg_parts)
             }
         }
     }
 
     #[cfg(feature = "crypto")]
-    fn sign_session_data_algo<'a, A: AsymSign<'a>>(
-        key: PrivateKeyRef<'a>,
+    fn sign_session_data_algo<A: Algorithms>(
+        key: PrivateKeyRef<'_>,
         msg_parts: &[&[u8]],
-    ) -> Vec<u8> {
-        let mut signer = A::new(key);
+    ) -> ua::SignatureData {
+        let mut signer = A::AsymSign::new(key);
         for part in msg_parts {
             signer.add_data(part);
         }
-        signer.sign()
+        ua::SignatureData {
+            algorithm: <A::AsymSign<'_> as AsymSign>::URI.to_string(),
+            signature: signer.sign(),
+        }
     }
 
     /// Returns a nonce for secure channel establishment
@@ -293,26 +274,28 @@ impl SecurityPolicy {
         }
     }
 
-    pub fn asym_signature_len(&self) -> usize {
+    /// The length of a signature made with `key`
+    pub fn asym_signature_len(&self, key: PrivateKeyRef<'_>) -> usize {
         match self {
             Self::None => 0,
             #[cfg(feature = "crypto")]
-            Self::Basic256Sha256 => <algos::Basic256Sha256 as Algorithms>::AsymSignature::LEN,
+            Self::Basic256Sha256 => algos::Basic256Sha256::asym_signature_len(key),
         }
     }
 
+    /// The length of the message once signed with `key` and encrypted with `remote_key`
     pub fn asym_padded_signed_encrypted_len(
         &self,
+        key: PrivateKeyRef<'_>,
         remote_key: PublicKeyRef<'_>,
         plain_text: usize,
     ) -> usize {
         match self {
             Self::None => plain_text,
             #[cfg(feature = "crypto")]
-            Self::Basic256Sha256 => algos::Basic256Sha256::asym_padded_signed_encrypted_len(
-                remote_key.size(),
-                plain_text,
-            ),
+            Self::Basic256Sha256 => {
+                algos::Basic256Sha256::asym_padded_signed_encrypted_len(key, remote_key, plain_text)
+            }
         }
     }
 

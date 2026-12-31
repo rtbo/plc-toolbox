@@ -3,6 +3,7 @@
 # gen-crypto-material.sh — Generates cryptographic material for testing purposes.
 #
 #   Private keys (RSA 2048)             : root, intermediate, client, server
+#   Private key (RSA 4096)              : large (with its public key)
 #   Self-signed certificates            : root, intermediate, client, server
 #   Certificates signed by root         : intermediate, client, server
 #   Certificates signed by intermediate : client, server
@@ -34,6 +35,8 @@ echo "== Generating private keys RSA $KEY_BITS =="
 for name in root intermediate client server; do
     openssl genrsa -out "$KEYS_DIR/${name}_key.pem" "$KEY_BITS"
 done
+# keys over 2048 bits change the padding of asymmetric messages
+openssl genrsa -out "$KEYS_DIR/large_key.pem" 4096
 
 # ------------------------------------------------- racine (auto-signée)
 echo "== root CA (self-signed) =="
@@ -128,6 +131,9 @@ for pem in "$KEYS_DIR"/*.pem; do
     openssl pkey -in "$pem" -outform der -out "$der"
 done
 
+openssl pkey -in "$KEYS_DIR/large_key.pem" -pubout -outform der \
+    -out "$KEYS_DIR/large_pub.der"
+
 # PKCS#1 variant of a key, as written by older OpenSSL versions
 openssl rsa -in "$KEYS_DIR/client_key.pem" -traditional -outform der \
     -out "$KEYS_DIR/client_key_pkcs1.der"
@@ -170,7 +176,7 @@ cat <<EOF
 Cryptographic material generated in $CRYPTO_DIR/ :
   keys/   : root_key.pem, intermediate_key.pem, client_key.pem, server_key.pem,
             root_key.der, intermediate_key.der, client_key.der, server_key.der,
-            client_key_pkcs1.der
+            client_key_pkcs1.der, large_key.pem, large_key.der, large_pub.der
   certs/  : root_ca.pem, intermediate_ca.pem,
             client_selfsigned.pem, server_selfsigned.pem,
             client_signed_by_root.pem, server_signed_by_root.pem,

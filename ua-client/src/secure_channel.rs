@@ -162,13 +162,18 @@ where
             + match self.security_mode {
                 ua::MessageSecurityMode::None => uasc::SequenceHeader::LEN + body_len,
                 ua::MessageSecurityMode::Sign => {
+                    let asym_context = self.asym_context.as_ref().as_ref().unwrap();
                     uasc::SequenceHeader::LEN
                         + body_len
-                        + self.security_policy.asym_signature_len() as u32
+                        + self
+                            .security_policy
+                            .asym_signature_len(asym_context.local_key())
+                            as u32
                 }
                 ua::MessageSecurityMode::SignAndEncrypt => {
                     let asym_context = self.asym_context.as_ref().as_ref().unwrap();
                     self.security_policy.asym_padded_signed_encrypted_len(
+                        asym_context.local_key(),
                         asym_context.remote_key(),
                         (uasc::SequenceHeader::LEN + body_len) as usize,
                     ) as u32

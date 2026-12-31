@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use ua_core::encoding::binary::Buffer;
 use ua_security::pki::{CertificateChain, CertificateParts, FsStore, MemStore, Store};
-use ua_security::{Certificate, PrivateKey, PublicKey, SecurityPolicy};
+use ua_security::{Certificate, Error, PrivateKey, PublicKey, SecurityPolicy};
 
 macro_rules! material {
     ($path:literal) => {
@@ -247,6 +247,68 @@ fn asymmetric_message_roundtrip() {
         .unwrap();
 
     assert_eq!(received.readable(), [HEADERS, BODY].concat());
+}
+
+#[test]
+fn asymmetric_roundtrip_with_large_keys() {
+    let policy = SecurityPolicy::Basic256Sha256;
+    let small = key_pair(CLIENT, CLIENT_KEY);
+    let large = (
+        PrivateKey::from_der(material!("keys/large_key.der")).unwrap(),
+        PublicKey::from_der(material!("keys/large_pub.der")).unwrap(),
+    );
+
+    for (sender, receiver) in [(&small, &large), (&large, &small), (&large, &large)] {
+        // 212 and 426 need a full block of padding with a 4096 bits receiver key
+        for body_len in [1, 212, 426, 500] {
+            let mut plain = Buffer::with_size(4096);
+            plain.put_bytes(HEADERS);
+            plain.put_bytes(&BODY[..body_len]);
+            let mut cipher = Buffer::with_size(4096);
+
+            let expected_len = policy.asym_padded_signed_encrypted_len(
+                sender.0.as_ref(),
+                receiver.1.as_ref(),
+                body_len,
+            );
+            policy.asym_pad_sign_encrypt(
+                sender.0.as_ref(),
+                receiver.1.as_ref(),
+                &mut plain,
+                &mut cipher,
+                HEADERS.len(),
+            );
+            assert_eq!(cipher.readable_len(), HEADERS.len() + expected_len);
+
+            let mut received = Buffer::with_size(4096);
+            cipher.transfer_bytes_to(&mut received, HEADERS.len());
+            policy
+                .asym_decrypt_verify_unpad(
+                    receiver.0.as_ref(),
+                    sender.1.as_ref(),
+                    &mut cipher,
+                    &mut received,
+                )
+                .unwrap();
+            assert_eq!(received.readable(), [HEADERS, &BODY[..body_len]].concat());
+        }
+    }
+}
+
+#[test]
+fn asymmetric_decryption_of_garbage_fails() {
+    let (key, public_key) = key_pair(CLIENT, CLIENT_KEY);
+    let mut cipher = Buffer::with_size(4096);
+    cipher.put_bytes(&[0x01; 256]);
+
+    let result = SecurityPolicy::Basic256Sha256.asym_decrypt_verify_unpad(
+        key.as_ref(),
+        public_key.as_ref(),
+        &mut cipher,
+        &mut Buffer::with_size(4096),
+    );
+
+    assert!(matches!(result, Err(Error::DecryptionFailed)));
 }
 
 #[test]
