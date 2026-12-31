@@ -5,17 +5,9 @@ use x509_parser::asn1_rs;
 use x509_parser::extensions::GeneralName;
 use x509_parser::oid_registry::OID_PKCS1_SHA256WITHRSA;
 
-use super::DistinguishedName;
+use super::{DistinguishedName, HostName, SignatureAlgorithm};
 use crate::Error;
 use crate::crypto::{self, AsymVerify};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SignatureAlgorithm {
-    /// RSA with SHA-256
-    /// OID: 1.2.840.113549.1.1.11
-    /// OPC/UA URI: http://www.w3.org/2001/04/xmldsig-more#rsa-sha256
-    RsaSha256,
-}
 
 impl TryFrom<&asn1_rs::Oid<'_>> for SignatureAlgorithm {
     type Error = Error;
@@ -38,12 +30,6 @@ pub(super) fn asn1_time_to_ua(time: &x509_parser::time::ASN1Time) -> ua::DateTim
 enum HostNameRange {
     Ip(Range<usize>),
     Dns(Range<usize>),
-}
-
-#[derive(Debug, Clone)]
-pub enum HostName<'a> {
-    Ip(&'a [u8]),
-    Dns(&'a str),
 }
 
 #[doc(hidden)]

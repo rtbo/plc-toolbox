@@ -1,15 +1,50 @@
 //! Certificates, revocation lists and certificate stores.
+//!
+//! Without the "crypto" feature, only the plain data types are real, the others are stubs.
 
+use ua_core::ua;
+
+#[cfg(feature = "crypto")]
 mod cert;
+#[cfg(feature = "crypto")]
 mod chain;
+#[cfg(feature = "crypto")]
 mod crl;
+#[cfg(feature = "crypto")]
 mod name;
+#[cfg(feature = "crypto")]
 mod store;
 
-pub use cert::{
-    CertParts, Certificate, CertificateParts, CertificateRef, HostName, SignatureAlgorithm,
-};
+#[cfg(feature = "crypto")]
+pub use cert::{CertParts, Certificate, CertificateParts, CertificateRef};
+#[cfg(feature = "crypto")]
 pub use chain::CertificateChain;
-pub use crl::{RevocationList, RevokedCertificate};
+#[cfg(feature = "crypto")]
+pub use crl::RevocationList;
+#[cfg(feature = "crypto")]
 pub use name::DistinguishedName;
+#[cfg(feature = "crypto")]
 pub use store::{FsStore, MemStore, Store};
+
+#[cfg(not(feature = "crypto"))]
+pub use crate::stubs::pki::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignatureAlgorithm {
+    /// RSA with SHA-256
+    /// OID: 1.2.840.113549.1.1.11
+    /// OPC/UA URI: http://www.w3.org/2001/04/xmldsig-more#rsa-sha256
+    RsaSha256,
+}
+
+#[derive(Debug, Clone)]
+pub enum HostName<'a> {
+    Ip(&'a [u8]),
+    Dns(&'a str),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevokedCertificate<'a> {
+    pub serial: &'a [u8],
+    pub revocation_date: ua::DateTime,
+}

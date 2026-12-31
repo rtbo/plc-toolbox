@@ -20,12 +20,7 @@ pub mod keys {
     pub use super::stubs::keys::*;
 }
 
-#[cfg(feature = "crypto")]
 pub mod pki;
-#[cfg(not(feature = "crypto"))]
-pub mod pki {
-    pub use super::stubs::pki::*;
-}
 
 pub use error::{CertAttribute, Error, Result};
 pub use keys::{PrivateKey, PrivateKeyRef, PublicKey, PublicKeyRef};
@@ -114,7 +109,7 @@ impl OwnCertKey {
     pub fn compatible_policies(&self) -> &'static [&'static str] {
         #[cfg(not(feature = "crypto"))]
         {
-            panic!("crypto feature not enabled")
+            match self.cert.0 {}
         }
         #[cfg(feature = "crypto")]
         {

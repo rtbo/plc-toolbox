@@ -2,15 +2,9 @@ use std::range::Range;
 
 use ua_core::ua;
 
-use super::DistinguishedName;
 use super::cert::asn1_time_to_ua;
+use super::{DistinguishedName, RevokedCertificate};
 use crate::Error;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RevokedCertificate<'a> {
-    pub serial: &'a [u8],
-    pub revocation_date: ua::DateTime,
-}
 
 /// A parsed revocation list
 ///
