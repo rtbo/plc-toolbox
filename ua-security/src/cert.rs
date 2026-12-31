@@ -597,18 +597,17 @@ impl CertificateChain {
     }
 
     pub fn certs(&self) -> impl Iterator<Item = CertificateRef<'_>> {
-        let der = &self.der;
-        self.certs.iter().map(move |parts| CertificateRef {
-            raw: der[parts.0..].as_ref(),
-            parts: &parts.1,
-        })
+        (0..self.len()).map(|i| self.cert(i))
     }
 
     pub fn cert(&self, index: usize) -> CertificateRef<'_> {
-        let der = &self.der;
         let (offset, parts) = &self.certs[index];
+        let end = self
+            .certs
+            .get(index + 1)
+            .map_or(self.der.len(), |(next, _)| *next);
         CertificateRef {
-            raw: der[*offset..].as_ref(),
+            raw: &self.der[*offset..end],
             parts,
         }
     }
@@ -617,10 +616,10 @@ impl CertificateChain {
         let mut prev_cert: Option<CertificateRef<'_>> = None;
         for cert in self.certs() {
             if let Some(prev) = prev_cert {
-                if cert.issuer() != prev.subject() {
+                if prev.issuer() != cert.subject() {
                     return Err(Error::InconsitentCertificateChain {
-                        expected: prev.subject().clone(),
-                        actual: cert.issuer().clone(),
+                        expected: prev.issuer().clone(),
+                        actual: cert.subject().clone(),
                     });
                 }
             }
@@ -634,9 +633,9 @@ impl CertificateChain {
     }
 
     pub fn push(&mut self, cert: CertificateRef<'_>) {
-        let prev_len = self.len();
+        let offset = self.der.len();
         self.der.extend_from_slice(cert.as_der());
-        self.certs.push((prev_len, cert.parts().clone()));
+        self.certs.push((offset, cert.parts().clone()));
     }
 
     /// Remove the last certificate from the chain and return it.
@@ -655,13 +654,18 @@ impl CertificateChain {
     }
 
     pub fn drain(self) -> impl Iterator<Item = Certificate> {
-        let mut next_der = self.der;
-        let certs = self.certs;
-        certs.into_iter().map(move |(offset, parts)| {
-            let mut der = next_der.split_off(offset);
-            std::mem::swap(&mut der, &mut next_der);
-            Certificate { raw: der, parts }
-        })
+        let mut der = self.der;
+        // split from the end, so that the remaining offsets stay valid
+        let certs: Vec<_> = self
+            .certs
+            .into_iter()
+            .rev()
+            .map(|(offset, parts)| Certificate {
+                raw: der.split_off(offset),
+                parts,
+            })
+            .collect();
+        certs.into_iter().rev()
     }
 
     pub fn verify_signatures(&self) -> Result<(), crate::Error> {
