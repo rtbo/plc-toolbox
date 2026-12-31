@@ -83,8 +83,7 @@ impl Client {
     /// This will terminate the connection and release any associated resources.
     /// For transport stacks relying on UA Secure Conversation, this will send a CloseSecureChannelRequest to the server before closing the connection.
     pub async fn close(self) -> Result<(), crate::Error> {
-        let _conn = self.close_inner().await?;
-        Ok(())
+        self.close_inner().await
     }
 
     pub fn config(&self) -> &Config {

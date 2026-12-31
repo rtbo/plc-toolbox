@@ -1,43 +1,18 @@
 use std::sync::Arc;
 
-use tokio::net;
 use tokio::sync::RwLock;
 use ua_core::ua;
 
 use super::{ClientInner, ClientStack};
 use crate::{config, uasc_binary};
 
-#[derive(Debug)]
-pub(crate) enum StackConnection {
-    TcpUascBinary(net::TcpStream),
-}
-
-/// A transport connection tagged with the endpoint URL it was established for.
-pub(crate) type TransportConnection = (String, StackConnection);
-
 /// The intermediate state of the connection process,
 /// carried from the discovery phase to the connection of the final endpoint.
 ///
-/// This makes it possible to reuse whatever can be reused:
-/// the whole secure channel if it matches the final endpoint,
-/// or only the transport connection otherwise.
+/// The discovery secure channel can be reused if it matches the final endpoint.
 #[derive(Debug)]
 pub(crate) enum PendingConnection {
-    /// A client with an open secure channel.
-    ///
-    /// The secure channel is kept if it matches the final endpoint,
-    /// otherwise only the transport connection is reused.
     Client(super::Client),
-}
-
-impl PendingConnection {
-    /// Close the secure channel if there is one,
-    /// and return the underlying transport connection.
-    async fn into_transport(self) -> Result<TransportConnection, crate::Error> {
-        match self {
-            Self::Client(client) => client.close_inner().await,
-        }
-    }
 }
 
 /// Returns the authority (host and port) of an `opc.tcp://` endpoint URL.
@@ -151,11 +126,8 @@ impl super::Connector {
 
     /// Connect to the given endpoint.
     ///
-    /// If `conn` is provided, whatever can be reused is reused:
-    /// - if it is a client whose secure channel matches the endpoint
-    ///   (same endpoint URL, security mode and policy), the client is returned as-is;
-    /// - otherwise the transport connection is reused when it targets the same server
-    ///   (same authority), instead of opening a new TCP connection.
+    /// If `conn` has a matching secure channel, the client is returned as-is.
+    /// Otherwise, close it and establish a new transport connection.
     pub(super) async fn connect_inner_endpoint(
         &self,
         endpoint: ua::EndpointDescription,
@@ -169,29 +141,17 @@ impl super::Connector {
                 endpoint.endpoint_url
             )));
         }
-        // Keep the secure channel if it already matches the final endpoint,
-        // otherwise reduce the intermediate state to a transport connection.
-        let conn = match conn {
+        match conn {
             Some(PendingConnection::Client(client))
                 if secure_channel_matches(&client, &endpoint) =>
             {
                 return Ok(client);
             }
-            Some(conn) => Some(conn.into_transport().await?),
-            None => None,
-        };
+            Some(PendingConnection::Client(client)) => client.close().await?,
+            None => {}
+        }
 
-        let stream = match conn {
-            Some((url, StackConnection::TcpUascBinary(stream)))
-                if tcp_authority(&url) == tcp_authority(&endpoint_url) =>
-            {
-                stream
-            }
-            _ => {
-                let url = tcp_authority(&endpoint_url);
-                tokio::net::TcpStream::connect(url).await?
-            }
-        };
+        let stream = tokio::net::TcpStream::connect(tcp_authority(&endpoint_url)).await?;
 
         let (read_half, write_half) = stream.into_split();
 
@@ -218,18 +178,152 @@ impl super::Connector {
 }
 
 impl super::Client {
-    /// Close the current conversation with the server and return the underlying connection.
-    /// This can be used to open a different secure channel on the same connection.
-    pub(super) async fn close_inner(self) -> Result<TransportConnection, crate::Error> {
-        let endpoint_url = self.endpoint_url().to_string();
+    /// Close the current conversation with the server and drop the connection.
+    pub(super) async fn close_inner(self) -> Result<(), crate::Error> {
         match self.stack() {
             ClientStack::TcpUascBinary(inner) => {
-                let (write_half, read_half) = inner.close().await?;
-                let stream = write_half
-                    .reunite(read_half)
-                    .expect("Two TCP halves should be reunited");
-                Ok((endpoint_url, StackConnection::TcpUascBinary(stream)))
+                let _ = inner.close().await?;
+                Ok(())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use tokio::net::TcpListener;
+    use ua_core::encoding::Ns0BinaryEncodingId;
+    use ua_core::encoding::binary::{Buffer, Encode};
+    use ua_core::transport::{RecvChunk, SendChunk};
+    use ua_core::uacp::{self, Msg};
+    use ua_core::{ua, uasc};
+
+    use super::super::Connector;
+    use super::PendingConnection;
+
+    async fn discovery_server(listener: TcpListener, expect_reconnect: bool) {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (read, write) = stream.into_split();
+        let mut recv = RecvChunk::new(read, 8192);
+        let mut send = SendChunk::new(write, 8192);
+        let mut buf = Buffer::with_size(8192);
+
+        recv.recv_chunk(&mut buf).await.unwrap();
+        assert!(buf.readable().starts_with(b"HELF"));
+        buf.clear();
+        uacp::Acknowledge {
+            protocol_version: 0,
+            receive_buffer_size: 8192,
+            send_buffer_size: 8192,
+            max_message_size: 0,
+            max_chunk_count: 0,
+        }
+        .msg_encode(&mut buf);
+        send.send_chunk(&buf).await.unwrap();
+
+        buf.clear();
+        recv.recv_chunk(&mut buf).await.unwrap();
+        assert!(buf.readable().starts_with(b"OPNF"));
+        buf.clear();
+        let security_header = uasc::AsymmetricSecurityHeader {
+            security_policy_uri: Some(ua_security::NONE_POLICY_URI.to_string()),
+            ..Default::default()
+        };
+        let response = ua::OpenSecureChannelResponse {
+            security_token: ua::ChannelSecurityToken {
+                channel_id: 1,
+                token_id: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let node_id = ua::OpenSecureChannelResponse::BINARY_ENCODING_NODE_ID;
+        uasc::Header {
+            msg_type: uasc::MsgType::Open,
+            is_final: uasc::IsFinal::Final,
+            msg_size: uasc::Header::LEN
+                + security_header.encoded_len()
+                + uasc::SequenceHeader::LEN
+                + node_id.encoded_len()
+                + response.encoded_len(),
+            secure_channel_id: 1,
+        }
+        .encode(&mut buf);
+        security_header.encode(&mut buf);
+        uasc::SequenceHeader {
+            sequence_number: 1,
+            request_id: 1,
+        }
+        .encode(&mut buf);
+        node_id.encode(&mut buf);
+        response.encode(&mut buf);
+        send.send_chunk(&buf).await.unwrap();
+
+        buf.clear();
+        recv.recv_chunk(&mut buf).await.unwrap();
+        assert!(buf.readable().starts_with(b"CLOF"));
+        drop(recv);
+        drop(send);
+
+        if expect_reconnect {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (read, _write) = stream.into_split();
+            let mut recv = RecvChunk::new(read, 8192);
+            buf.clear();
+            recv.recv_chunk(&mut buf).await.unwrap();
+            assert!(buf.readable().starts_with(b"HELF"));
+        }
+    }
+
+    async fn check_discovery_handoff(expect_reconnect: bool) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("opc.tcp://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(discovery_server(listener, expect_reconnect));
+            let connector = Connector::new(Arc::new(crate::Config::default())).unwrap();
+            let endpoint = ua::EndpointDescription {
+                endpoint_url: url,
+                security_mode: ua::MessageSecurityMode::None,
+                security_policy_uri: ua_security::NONE_POLICY_URI.to_string(),
+                ..Default::default()
+            };
+            let client = connector
+                .connect_inner_endpoint(endpoint.clone(), None)
+                .await
+                .unwrap();
+            let inner = client.inner.clone();
+            let mut final_endpoint = endpoint;
+            if expect_reconnect {
+                final_endpoint.security_mode = ua::MessageSecurityMode::SignAndEncrypt;
+            }
+            let result = connector
+                .connect_inner_endpoint(final_endpoint, Some(PendingConnection::Client(client)))
+                .await;
+
+            if expect_reconnect {
+                // The test server closes the new connection after receiving its Hello.
+                assert!(matches!(result, Err(crate::Error::Receive(_))));
+            } else {
+                let client = result.unwrap();
+                assert!(Arc::ptr_eq(&inner, &client.inner));
+                client.close().await.unwrap();
+            }
+            server.await.unwrap();
+        })
+        .await
+        .expect("discovery handoff timed out");
+    }
+
+    #[tokio::test]
+    async fn matching_discovery_channel_is_reused() {
+        check_discovery_handoff(false).await;
+    }
+
+    #[tokio::test]
+    async fn different_discovery_channel_opens_new_connection() {
+        check_discovery_handoff(true).await;
     }
 }

@@ -9,8 +9,8 @@ impl super::Connector {
     ///
     /// Returns the endpoint descriptions together with the client established during discovery.
     /// The client holds an open discovery secure channel:
-    /// if the final endpoint matches it, the channel is kept,
-    /// otherwise only the transport connection is reused.
+    /// if the final endpoint matches it, the channel is kept;
+    /// otherwise a new transport connection is opened.
     pub(crate) async fn discover_endpoints(
         &self,
         discovery_url: &str,
@@ -39,9 +39,6 @@ impl super::Connector {
         }
         let endpoints = client.get_endpoints(server_url.to_string()).await?;
 
-        // Return the client with its discovery secure channel:
-        // if the final endpoint matches it, the channel is kept,
-        // otherwise only the transport connection is reused.
         Ok((endpoints, PendingConnection::Client(client)))
     }
 
