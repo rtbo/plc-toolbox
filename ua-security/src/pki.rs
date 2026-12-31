@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::cert::{CertificateParts, RevocationList};
+use crate::cert::{CertificateChain, CertificateParts, RevocationList};
 use crate::crypto::der;
 use crate::{Certificate, OwnCertKey, PrivateKey, cert};
 
@@ -82,11 +82,44 @@ impl Store {
             .own_private_keys
             .iter()
             .find(|key| key.as_ref().as_public_key() == pub_key);
-
         Ok(private_key.map(|key| OwnCertKey {
             cert: cert.clone(),
             private_key: key.clone(),
         }))
+    }
+
+    pub fn complete_chain(&self, chain: &mut CertificateChain) {
+        if chain.is_complete() {
+            return;
+        }
+
+        let mut last_cert = chain.cert(chain.len() - 1);
+
+        while !last_cert.is_self_signed() {
+            let issuer_cert = self
+                .cache()
+                .issuer_certs
+                .iter()
+                .find(|cert| cert.subject() == last_cert.issuer());
+
+            match issuer_cert {
+                Some(cert) => {
+                    chain.push(cert.as_ref());
+                    last_cert = cert.as_ref();
+                }
+                None => return,
+            }
+        }
+    }
+
+    pub fn is_trusted(&self, cert: &Certificate) -> crate::Result<bool> {
+        let thumbprint = cert.thumbprint();
+        for trusted_cert in self.cache().trusted_certs.iter() {
+            if trusted_cert.thumbprint() == thumbprint {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 

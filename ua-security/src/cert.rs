@@ -26,6 +26,9 @@ pub enum Error {
     #[error("Incomplete certificate")]
     IncompleteCertificate,
 
+    #[error("Incomplete certificate chain")]
+    IncompleteCertificateChain,
+
     #[error("Unsupported signature algorithm: {0:?}")]
     UnsupportedSignatureAlgorithm(String),
 
@@ -33,6 +36,12 @@ pub enum Error {
         "Signature algorithm mismatch (TBS signature algorithm does not match the signature algorithm)"
     )]
     SignatureAlgorithmMismatch,
+
+    #[error("Inconsitency in certificate chain (expected: \"{expected}\", actual: \"{actual}\")")]
+    InconsitentCertificateChain {
+        expected: DistinguishedName,
+        actual: DistinguishedName,
+    },
 
     #[error("Parse error: {0}")]
     Parse(#[from] x509_parser::error::X509Error),
@@ -304,7 +313,7 @@ impl CertParts {
 pub trait CertificateParts {
     /// Get the raw DER-encoded bytes of the certificate.
     fn as_der(&self) -> &[u8];
-    
+
     #[doc(hidden)]
     fn parts(&self) -> &CertParts;
 
@@ -440,7 +449,7 @@ impl CertificateParts for Certificate {
 /// A parsed certificate
 ///
 /// The "crypto" feature is necessary to actually parse and construct `Certificate`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct CertificateRef<'a> {
     raw: &'a [u8],
     parts: &'a CertParts,
@@ -475,8 +484,8 @@ impl Eq for Certificate {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RevokedCertificate<'a> {
-    pub(crate) serial: &'a [u8],
-    pub(crate) revocation_date: ua::DateTime,
+    pub serial: &'a [u8],
+    pub revocation_date: ua::DateTime,
 }
 
 /// A parsed revocation list
@@ -520,6 +529,10 @@ impl RevocationList {
                 revocation_date: *revocation_date,
             })
     }
+
+    pub fn is_revoked(&self, serial: &[u8]) -> bool {
+        self.revoked_certificates().any(|rc| rc.serial == serial)
+    }
 }
 
 fn parse_crl(der: Vec<u8>) -> Result<RevocationList, Error> {
@@ -556,6 +569,9 @@ pub struct CertificateChain {
 
 impl CertificateChain {
     pub fn from_der(der: Vec<u8>) -> Result<Self, Error> {
+        if der.is_empty() {
+            return Err(Error::IncompleteCertificate);
+        }
         let mut parsed_certs = Vec::new();
         let mut remain = der.as_slice();
         while !remain.is_empty() {
@@ -564,14 +580,20 @@ impl CertificateChain {
             parsed_certs.push((start, parts));
             remain = rem;
         }
-        Ok(Self {
+        let chain = Self {
             der,
             certs: parsed_certs,
-        })
+        };
+        chain.check_consistency()?;
+        Ok(chain)
     }
 
     pub fn as_der(&self) -> &[u8] {
         &self.der
+    }
+
+    pub fn len(&self) -> usize {
+        self.certs.len()
     }
 
     pub fn certs(&self) -> impl Iterator<Item = CertificateRef<'_>> {
@@ -580,5 +602,86 @@ impl CertificateChain {
             raw: der[parts.0..].as_ref(),
             parts: &parts.1,
         })
+    }
+
+    pub fn cert(&self, index: usize) -> CertificateRef<'_> {
+        let der = &self.der;
+        let (offset, parts) = &self.certs[index];
+        CertificateRef {
+            raw: der[*offset..].as_ref(),
+            parts,
+        }
+    }
+
+    pub fn check_consistency(&self) -> Result<(), Error> {
+        let mut prev_cert: Option<CertificateRef<'_>> = None;
+        for cert in self.certs() {
+            if let Some(prev) = prev_cert {
+                if cert.issuer() != prev.subject() {
+                    return Err(Error::InconsitentCertificateChain {
+                        expected: prev.subject().clone(),
+                        actual: cert.issuer().clone(),
+                    });
+                }
+            }
+            prev_cert = Some(cert);
+        }
+        Ok(())
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.cert(self.len() - 1).is_self_signed()
+    }
+
+    pub fn push(&mut self, cert: CertificateRef<'_>) {
+        let prev_len = self.len();
+        self.der.extend_from_slice(cert.as_der());
+        self.certs.push((prev_len, cert.parts().clone()));
+    }
+
+    /// Remove the last certificate from the chain and return it.
+    /// This method will not remove the last certificate as this type 
+    /// guarantee to contain at least one certificate.
+    pub fn pop(&mut self) -> Option<Certificate> {
+        if self.len() <= 1 {
+            return None;
+        }
+        let (offset, parts) = self.certs.pop().unwrap();
+        let cert_der = self.der.split_off(offset);
+        Some(Certificate {
+            raw: cert_der,
+            parts,
+        }) 
+    }
+
+    pub fn drain(self) -> impl Iterator<Item = Certificate> {
+        let mut next_der = self.der;
+        let certs = self.certs;
+        certs.into_iter().map(move |(offset, parts)| {
+            let mut der = next_der.split_off(offset);
+            std::mem::swap(&mut der, &mut next_der);
+            Certificate {
+                raw: der,
+                parts,
+            }
+        })
+    }
+
+    pub fn verify_signatures(&self) -> Result<(), crate::Error> {
+        if !self.is_complete() {
+            return Err(Error::IncompleteCertificateChain.into());
+        }
+        for i in 0..self.len() {
+            let cert = self.cert(i);
+            let issuer_cert = if i == self.len() - 1 {
+                debug_assert!(cert.is_self_signed());
+                cert
+            } else {
+                self.cert(i + 1)
+            };
+            let issuer_pub_key = issuer_cert.parse_public_key()?;
+            cert.verify_signature(issuer_pub_key.as_ref())?;
+        }
+        Ok(())
     }
 }
