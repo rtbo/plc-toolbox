@@ -18,7 +18,15 @@ impl super::Connector {
         let mut client = self
             .connect_inner_endpoint(discovery_endpoint(discovery_url), None)
             .await?;
-        let servers = client.find_servers(discovery_url.to_string()).await?;
+        let servers = client
+            .find_servers(
+                discovery_url.to_string(),
+                self.config
+                    .server_app_uri
+                    .as_ref()
+                    .map(|uri| vec![uri.clone()]),
+            )
+            .await?;
         let server_url = find_server_url(&servers, &discovery_url, &self.config)
             .ok_or(ua::StatusCode::BadNoMatch)?;
 

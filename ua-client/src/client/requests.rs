@@ -7,10 +7,12 @@ impl Client {
     pub async fn find_servers(
         &self,
         endpoint_url: String,
+        server_uris: Option<Vec<String>>,
     ) -> Result<Vec<ua::ApplicationDescription>, crate::Error> {
         let req = ua::FindServersRequest {
             request_header: self.req_header(),
             endpoint_url,
+            server_uris: server_uris.unwrap_or_default(),
             ..Default::default()
         };
 
