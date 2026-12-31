@@ -27,19 +27,12 @@ pub mod cert {
     /// Stub implementation of the certificate type when the "crypto" feature is disabled.
     #[derive(Debug, Clone)]
     pub struct Certificate(());
-
-    #[derive(Debug, Clone)]
-    pub struct CertParts(());
-
+    
     impl CertificateParts for Certificate {}
 
     pub trait CertificateParts {
         /// Get the raw DER-encoded bytes of the certificate.
         fn as_der(&self) -> &[u8] {
-            panic!("Certificate parts are not available when the \"crypto\" feature is disabled");
-        }
-
-        fn parts(&self) -> &CertParts {
             panic!("Certificate parts are not available when the \"crypto\" feature is disabled");
         }
 

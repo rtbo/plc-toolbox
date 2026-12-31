@@ -204,6 +204,7 @@ pub enum HostName<'a> {
     Dns(&'a str),
 }
 
+#[doc(hidden)]
 #[derive(Debug, Clone)]
 pub struct CertParts {
     subject: DistinguishedName,
@@ -303,6 +304,8 @@ impl CertParts {
 pub trait CertificateParts {
     /// Get the raw DER-encoded bytes of the certificate.
     fn as_der(&self) -> &[u8];
+    
+    #[doc(hidden)]
     fn parts(&self) -> &CertParts;
 
     fn subject(&self) -> &DistinguishedName {
@@ -368,10 +371,12 @@ pub trait CertificateParts {
         &self.as_der()[self.parts().tbs]
     }
 
+    /// Get the signature algorithm of the certificate.
     fn signature_algorithm(&self) -> SignatureAlgorithm {
         self.parts().signature_algorithm
     }
 
+    /// Get the signature of the certificate.
     fn signature(&self) -> &[u8] {
         &self.as_der()[self.parts().signature]
     }
