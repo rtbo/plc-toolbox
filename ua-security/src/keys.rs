@@ -1,3 +1,4 @@
+use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey};
 use rsa::traits::PublicKeyParts;
 
@@ -54,8 +55,10 @@ impl PrivateKey {
         }
     }
 
+    /// Parse a DER encoded private key, either PKCS#8 or PKCS#1.
     pub fn from_der(der: &[u8]) -> Result<Self, crate::Error> {
-        let key = rsa::PrivateKey::from_pkcs8_der(der)?;
+        let key = rsa::PrivateKey::from_pkcs8_der(der)
+            .or_else(|err| rsa::PrivateKey::from_pkcs1_der(der).map_err(|_| err))?;
         Ok(PrivateKey::Rsa(key))
     }
 }

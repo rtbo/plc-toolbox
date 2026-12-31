@@ -508,7 +508,8 @@ where
             };
             // TODO: handle certificate validation (chain, expiration, etc.)
             let asym_context = self.asym_context.as_ref().as_ref().unwrap();
-            if sender_cert != asym_context.remote_certificate.as_der() {
+            // the sender certificate may be followed by its chain
+            if !sender_cert.starts_with(asym_context.remote_certificate.as_der()) {
                 eprintln!("Sender certificate mismatch");
                 return Err(ua::StatusCode::BadSecurityChecksFailed.into());
             }

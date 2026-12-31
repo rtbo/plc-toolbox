@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use super::{CertificateChain, CertificateParts, RevocationList};
 use crate::crypto::der;
-use crate::{Certificate, Error, OwnCertKey, PrivateKey};
+use crate::{Certificate, Error, OwnCertKey, PrivateKey, PublicKey};
 
 #[derive(Debug)]
 pub enum Store {
@@ -138,10 +138,28 @@ impl FsStore {
     }
 }
 
+/// File name following the convention recommended by OPC UA Part 12, F.1:
+/// `<CommonName>-[<Algorithm>-<Thumbprint>].der`
 fn cert_file_name(cert: &Certificate) -> String {
-    let common_name = cert.subject().common_name().replace(" ", "_");
-    let serial_hex = hex::encode(cert.serial());
-    format!("{}-{}.der", common_name, serial_hex)
+    // The common name comes from the peer: it must not be able to escape the folder
+    // nor to exceed the file name length limit.
+    let common_name: String = cert
+        .subject()
+        .common_name()
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .take(48)
+        .collect();
+    let algorithm = match cert.parse_public_key() {
+        Ok(PublicKey::Rsa(_)) => "RSA-",
+        Err(_) => "",
+    };
+    let thumbprint = hex::encode_upper(cert.thumbprint());
+    format!("{common_name}-[{algorithm}{thumbprint}].der")
 }
 
 fn file_entries(dir: PathBuf) -> crate::Result<impl Iterator<Item = PathBuf>> {

@@ -251,12 +251,15 @@ pub struct Certificate {
 }
 
 impl Certificate {
-    pub fn from_der(der: Vec<u8>) -> Result<Self, Error> {
+    /// Parse a DER encoded certificate.
+    ///
+    /// If `der` contains a chain, only the first (leaf) certificate is kept.
+    /// Use [`CertificateChain`](super::CertificateChain) to keep the whole chain.
+    pub fn from_der(mut der: Vec<u8>) -> Result<Self, Error> {
         let (rem, parts) = CertParts::parse_parts(&der)?;
 
-        if !rem.is_empty() {
-            eprintln!("warning, probably parsing a certificate chain as single certificate");
-        }
+        let len = der.len() - rem.len();
+        der.truncate(len);
 
         Ok(Self { raw: der, parts })
     }

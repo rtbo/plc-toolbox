@@ -128,25 +128,49 @@ for pem in "$KEYS_DIR"/*.pem; do
     openssl pkey -in "$pem" -outform der -out "$der"
 done
 
+# PKCS#1 variant of a key, as written by older OpenSSL versions
+openssl rsa -in "$KEYS_DIR/client_key.pem" -traditional -outform der \
+    -out "$KEYS_DIR/client_key_pkcs1.der"
+
 # --------------------------------------------------------------- prepare PKI structure
+# Directory layout and file names of OPC UA Part 12, F.1
+# https://reference.opcfoundation.org/specs/OPC-10000-12/f-1
 echo "== Preparing PKI =="
+rm -rf "$PKI_DIR"
 mkdir -p "$PKI_DIR/own/certs" "$PKI_DIR/own/private" \
-    "$PKI_DIR/trusted/certs" "$PKI_DIR/issuers/certs"
-    
-cp "$CERTS_DIR/client_signed_by_root.pem" "$PKI_DIR/own/certs"
-cp "$CERTS_DIR/server_signed_by_root.pem" "$PKI_DIR/own/certs"
-cp "$KEYS_DIR/client_key.pem" "$PKI_DIR/own/private"
-cp "$KEYS_DIR/server_key.pem" "$PKI_DIR/own/private"
-cp "$CERTS_DIR/intermediate_ca.pem" "$PKI_DIR/issuers/certs"
-cp "$CERTS_DIR/root_ca.pem" "$PKI_DIR/issuers/certs"
-cp "$CERTS_DIR/root_ca.pem" "$PKI_DIR/trusted/certs"
+    "$PKI_DIR/trusted/certs" "$PKI_DIR/trusted/crl" \
+    "$PKI_DIR/issuer/certs" "$PKI_DIR/issuer/crl" \
+    "$PKI_DIR/rejected/certs"
+
+# <CommonName>-[<Algorithm>-<Thumbprint>]
+base_name() { # cert
+    local cn thumbprint
+    cn=$(openssl x509 -in "$1" -noout -subject -nameopt multiline |
+        sed -n 's/^ *commonName *= //p')
+    thumbprint=$(openssl x509 -in "$1" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')
+    echo "$cn-[RSA-$thumbprint]"
+}
+
+add_cert() { # cert folder
+    cp "${1%.pem}.der" "$PKI_DIR/$2/$(base_name "$1").der"
+}
+
+for name in client server; do
+    cert="$CERTS_DIR/${name}_signed_by_root.pem"
+    add_cert "$cert" own/certs
+    cp "$KEYS_DIR/${name}_key.pem" "$PKI_DIR/own/private/$(base_name "$cert").pem"
+done
+add_cert "$CERTS_DIR/intermediate_ca.pem" issuer/certs
+add_cert "$CERTS_DIR/root_ca.pem" issuer/certs
+add_cert "$CERTS_DIR/root_ca.pem" trusted/certs
 
 # --------------------------------------------------------------- synthesis
 cat <<EOF
 
 Cryptographic material generated in $CRYPTO_DIR/ :
   keys/   : root_key.pem, intermediate_key.pem, client_key.pem, server_key.pem,
-            root_key.der, intermediate_key.der, client_key.der, server_key.der
+            root_key.der, intermediate_key.der, client_key.der, server_key.der,
+            client_key_pkcs1.der
   certs/  : root_ca.pem, intermediate_ca.pem,
             client_selfsigned.pem, server_selfsigned.pem,
             client_signed_by_root.pem, server_signed_by_root.pem,
@@ -155,5 +179,5 @@ Cryptographic material generated in $CRYPTO_DIR/ :
             client_selfsigned.der, server_selfsigned.der,
             client_signed_by_root.der, server_signed_by_root.der,
             client_signed_by_intermediate.der, server_signed_by_intermediate.der
-  pki/    : trusted/root_ca.pem, issuers/intermediate_ca.pem
+  pki/    : own/ (client, server), trusted/ (root), issuer/ (root, intermediate)
 EOF
