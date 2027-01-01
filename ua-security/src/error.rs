@@ -87,8 +87,11 @@ pub enum Error {
     #[error("CA certificate expired or not yet valid")]
     CertificateIssuerTimeInvalid,
 
-    #[error("Certificate hostname does not match the expected hostname")]
-    CertificateHostNameInvalid,
+    #[error("Certificate hostnames are invalid - expected: \"{expected}\", actual: {actual:?}")]
+    CertificateHostNameInvalid {
+        expected: String,
+        actual: Vec<String>,
+    },
 
     #[error("Certificate URI is invalid")]
     CertificateUriInvalid {

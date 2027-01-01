@@ -45,7 +45,7 @@ pub enum SignatureAlgorithm {
     RsaSha256,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostName<'a> {
     Ip(IpAddr),
     Dns(&'a str),

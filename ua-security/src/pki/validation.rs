@@ -1,19 +1,24 @@
-use ua_core::ua;
-
 use crate::{
-    Error, error, pki::{CertificateChain, CertificateParts, HostName},
+    Error, error,
+    pki::{CertificateChain, CertificateParts, HostName},
 };
+
+#[derive(Debug)]
+pub enum RemoteAppType<'a> {
+    Server(HostName<'a>),
+    Client,
+}
 
 #[derive(Debug)]
 pub struct Params<'a> {
     pub security_policy: crate::SecurityPolicy,
     pub remote_app_uri: &'a str,
-    pub remote_app_type: ua::ApplicationType,
-    pub host_name: Option<HostName<'a>>,
+    pub remote_app_type: RemoteAppType<'a>,
     pub check_ca_revocation: bool,
 }
 
 #[cfg(not(feature = "crypto"))]
+/// Stub certificate validation function
 pub fn validate_remote_certificate(
     remote_certificate: Vec<u8>,
     store: &super::Store,
@@ -46,7 +51,7 @@ pub fn validate_remote_certificate(
                 error::InvalidCertificate::MissingAttribute(error::CertAttribute::Uri).into(),
             );
         }
-        if params.remote_app_type == ua::ApplicationType::Server
+        if matches!(params.remote_app_type, RemoteAppType::Server(_))
             && app_cert.host_names().next().is_none()
         {
             return Err(error::InvalidCertificate::MissingAttribute(
@@ -89,21 +94,30 @@ pub fn validate_remote_certificate(
         }
     }
 
+    let app_cert = remote_chain.cert(0);
+
     // step 7: check hostname verification for server certificates
-    // TODO
+    match &params.remote_app_type {
+        RemoteAppType::Server(hostname) => {
+            if !app_cert.host_names().any(|hn| hn == *hostname) {
+                return Err(Error::CertificateHostNameInvalid {
+                    expected: hostname.to_string(),
+                    actual: app_cert.host_names().map(|hn| hn.to_string()).collect(),
+                });
+            }
+        }
+        _ => {}
+    }
 
     // step 8: check that the application URI in the certificate matches the expected URI
-    {
-        let app_cert = remote_chain.cert(0);
-        let Some(cert_uri) = app_cert.uri() else {
-            unreachable!("Certificate URI presence should have been checked in step 1");
-        };
-        if cert_uri != params.remote_app_uri {
-            return Err(crate::Error::CertificateUriInvalid {
-                expected: params.remote_app_uri.to_string(),
-                actual: cert_uri.to_string(),
-            });
-        }
+    let cert_uri = app_cert
+        .uri()
+        .expect("Certificate URI presence should have been checked in step 1");
+    if cert_uri != params.remote_app_uri {
+        return Err(crate::Error::CertificateUriInvalid {
+            expected: params.remote_app_uri.to_string(),
+            actual: cert_uri.to_string(),
+        });
     }
 
     // step 9: check the certificate usages
@@ -118,7 +132,6 @@ pub fn validate_remote_certificate(
             }
             None if params.check_ca_revocation => {
                 return Err(Error::CertificateIssuerRevocationUnknown);
-                
             }
             None => {}
             // step 11: check revocation status of the certificates in the chain
