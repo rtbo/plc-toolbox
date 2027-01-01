@@ -10,6 +10,7 @@ pub enum RemoteAppType<'a> {
 #[derive(Debug)]
 pub struct Params<'a> {
     pub security_policy: crate::SecurityPolicy,
+    pub store: &'a super::Store,
     pub remote_app_uri: &'a str,
     pub remote_app_type: RemoteAppType<'a>,
     pub check_ca_revocation: bool,
@@ -20,17 +21,15 @@ pub struct Params<'a> {
 /// Stub certificate validation function
 pub fn validate_remote_certificate(
     remote_certificate: Vec<u8>,
-    store: &super::Store,
     params: Params<'_>,
 ) -> crate::Result<CertificateChain> {
-    match store.never() {}
+    match params.store.never() {}
 }
 
 #[cfg(feature = "crypto")]
 /// Verify a remote certificate according to OPC UA Part 4 §6.1.3
 pub fn validate_remote_certificate(
     remote_certificate: Vec<u8>,
-    store: &super::Store,
     params: Params<'_>,
 ) -> crate::Result<CertificateChain> {
     // step 1: check the certificate structure
@@ -61,7 +60,7 @@ pub fn validate_remote_certificate(
     // step 2: build the trust chain and verify completeness
     // check that the chain is a proper linked list of certificates
     remote_chain.check_consistency()?;
-    store.complete_chain(&mut remote_chain);
+    params.store.complete_chain(&mut remote_chain);
     // verify that the chain is complete, i.e. ends with a self-signed certificate
     if !remote_chain.is_complete() {
         return Err(Error::CertificateChainIncomplete);
@@ -71,12 +70,14 @@ pub fn validate_remote_certificate(
     remote_chain.verify_signatures()?;
 
     // step 4: verify compliance with security policy
-    // TODO: implement security policy compliance checks (e.g., key sizes, algorithms)
+    params
+        .security_policy
+        .check_certificate_chain(&remote_chain)?;
 
     // step 5: verify that at least one certificate in the chain is trusted
     remote_chain
         .certs()
-        .any(|cert| store.is_trusted(cert))
+        .any(|cert| params.store.is_trusted(cert))
         .ok_or(Error::CertificateUntrusted)?;
 
     // step 6: check the validity period of the certificates in the chain
@@ -123,7 +124,7 @@ pub fn validate_remote_certificate(
     // steps 10 and 11
     for i in 0..remote_chain.len() {
         let cert = remote_chain.cert(i);
-        match store.find_issuer_crl(cert.issuer()) {
+        match params.store.find_issuer_crl(cert.issuer()) {
             // step 10: find revocation lists
             None if i == 0 => {
                 return Err(Error::CertificateRevocationUnknown);

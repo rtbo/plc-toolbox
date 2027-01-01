@@ -29,7 +29,7 @@ impl PrivateKeyRef<'_> {
         match self {
             Self::Rsa(key) => {
                 let size = key.size();
-                KeyInfo::Rsa(size * 8)
+                KeyInfo::Rsa(size)
             }
         }
     }
@@ -87,7 +87,7 @@ impl PublicKeyRef<'_> {
         match self {
             Self::Rsa(key) => {
                 let size = key.size();
-                KeyInfo::Rsa(size * 8)
+                KeyInfo::Rsa(size)
             }
         }
     }

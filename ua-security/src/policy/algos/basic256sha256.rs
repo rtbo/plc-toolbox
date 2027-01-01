@@ -1,6 +1,7 @@
 use sha2::Sha256;
 
 use crate::crypto::{self, aes, hmac, rsa};
+use crate::pki;
 
 #[derive(Debug)]
 pub struct Basic256Sha256;
@@ -19,6 +20,10 @@ impl super::Algorithms for Basic256Sha256 {
 
     type SymCipher = aes::Aes256Cbc;
     type SymSignature = hmac::HmacSha256;
+
+    const CERT_SIGNATURE_ALGO: pki::SignatureAlgorithm = pki::SignatureAlgorithm::RsaSha256;
+    const MIN_ASYM_KEY_SIZE: usize = 2048 / 8;
+    const MAX_ASYM_KEY_SIZE: usize = 4096 / 8;
 
     fn derive_keys(secret: &[u8], seed: &[u8], len: usize) -> Vec<u8> {
         let mut derived_keys = vec![0u8; len];

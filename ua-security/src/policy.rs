@@ -10,6 +10,7 @@ use ua_core::ua;
 use self::algos::Algorithms;
 #[cfg(feature = "crypto")]
 use crate::crypto::{self, AsymSign, AsymVerify, SymSignature as _};
+use crate::pki::CertificateChain;
 use crate::{Certificate, Error, PrivateKeyRef, PublicKeyRef, Result};
 
 pub const NONE_POLICY_URI: &str = "http://opcfoundation.org/UA/SecurityPolicy#None";
@@ -167,6 +168,15 @@ impl SecurityPolicy {
                 let cert = Certificate::from_der(remote_certificate)?;
                 Ok(Some(cert))
             }
+        }
+    }
+
+    #[cfg(feature = "crypto")]
+    pub fn check_certificate_chain(&self, chain: &CertificateChain) -> Result<()> {
+        match self {
+            SecurityPolicy::None => Ok(()),
+            #[cfg(feature = "crypto")]
+            SecurityPolicy::Basic256Sha256 => algos::Basic256Sha256::check_certificate_chain(chain),
         }
     }
 

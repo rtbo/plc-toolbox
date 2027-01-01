@@ -68,7 +68,7 @@ impl OwnCertKey {
         {
             match self.private_key().as_ref().info() {
                 crypto::KeyInfo::Rsa(bits) => match bits {
-                    2048..=4096 => &[NONE_POLICY_URI, BASIC256_SHA256_POLICY_URI],
+                    256..=512 => &[NONE_POLICY_URI, BASIC256_SHA256_POLICY_URI],
                     _ => &[NONE_POLICY_URI],
                 },
             }

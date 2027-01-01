@@ -8,7 +8,8 @@ use crate::crypto::{
     self, AsymDecrypt as _, AsymEncrypt as _, AsymSign as _, AsymVerify as _, SymCipher as _,
     SymSignature as _,
 };
-use crate::{PrivateKeyRef, PublicKeyRef};
+use crate::pki::{CertificateChain, CertificateParts};
+use crate::{PrivateKeyRef, PublicKeyRef, pki};
 
 impl SymKeys {
     fn signing_key(&self) -> &[u8] {
@@ -39,6 +40,12 @@ pub trait Algorithms: Sized {
     /// The length of the symmetric initialization vector in bytes
     const IV_LEN: usize = Self::SymCipher::BLOCK_LEN;
 
+    const CERT_SIGNATURE_ALGO: pki::SignatureAlgorithm;
+    /// Minimum asymmetric key size in bits
+    const MIN_ASYM_KEY_SIZE: usize;
+    /// Maximum asymmetric key size in bits
+    const MAX_ASYM_KEY_SIZE: usize;
+
     type SymCipher: crypto::SymCipher;
     type SymSignature: crypto::SymSignature;
 
@@ -46,6 +53,23 @@ pub trait Algorithms: Sized {
     fn derive_keys(secret: &[u8], seed: &[u8], len: usize) -> Vec<u8>;
 
     // PROVIDED FUNCTIONS //
+
+    fn check_certificate_chain(chain: &CertificateChain) -> crate::Result<()> {
+        let mut min_keysize = Self::MIN_ASYM_KEY_SIZE;
+        let max_keysize = Self::MAX_ASYM_KEY_SIZE;
+        for cert in chain.certs() {
+            if cert.signature_algorithm() != Self::CERT_SIGNATURE_ALGO {
+                return Err(crate::Error::CertificatePolicyCheckFailed);
+            }
+            let keysize = cert.parse_public_key()?.as_ref().size();
+            if keysize < min_keysize || keysize > max_keysize {
+                return Err(crate::Error::CertificatePolicyCheckFailed);
+            }
+            min_keysize = keysize;
+        }
+
+        Ok(())
+    }
 
     fn secure_channel_nonce() -> Vec<u8> {
         crypto::nonce(Self::SECURE_CHANNEL_NONCE_LEN)

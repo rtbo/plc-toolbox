@@ -8,7 +8,9 @@ pub mod hmac;
 pub mod prf;
 pub mod rsa;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyInfo {
+    /// RSA with key size in bytes
     Rsa(usize),
 }
 
