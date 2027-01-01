@@ -1,4 +1,4 @@
-use crate::pki::{CertificateChain, CertificateParts, HostName};
+use crate::pki::{CertificateChain, CertificateParts, HostName, KeyUsage, keyusage};
 use crate::{Error, error};
 
 #[derive(Debug)]
@@ -34,8 +34,6 @@ pub fn validate_remote_certificate(
     params: Params<'_>,
 ) -> crate::Result<CertificateChain> {
     // step 1: check the certificate structure
-    // CertificateChain::from_der can parse a single certificate
-    // or multiple in a chain depending on what remote sent.
     let mut remote_chain = CertificateChain::from_der(remote_certificate)?;
     {
         let app_cert = remote_chain.cert(0);
@@ -95,7 +93,7 @@ pub fn validate_remote_certificate(
 
     let app_cert = remote_chain.cert(0);
 
-    // step 7: check hostname verification for server certificates
+    // step 7: check hostname for server certificates
     match &params.remote_app_type {
         RemoteAppType::Server(hostname) => {
             if !app_cert.host_names().any(|hn| hn == *hostname) {
@@ -120,8 +118,9 @@ pub fn validate_remote_certificate(
     }
 
     // step 9: check the certificate usages
-    // TODO
+    check_usage(&remote_chain)?;
 
+    // steps 10 and 11
     for i in 0..remote_chain.len() {
         let cert = remote_chain.cert(i);
         match store.find_issuer_crl(cert.issuer()) {
@@ -139,7 +138,7 @@ pub fn validate_remote_certificate(
                     return Err(if i == 0 {
                         Error::CertificateRevoked
                     } else {
-                        Error::CertificateRevoked
+                        Error::CertificateIssuerRevoked
                     });
                 }
             }
@@ -147,4 +146,58 @@ pub fn validate_remote_certificate(
     }
 
     Ok(remote_chain)
+}
+
+#[cfg(feature = "crypto")]
+fn check_usage(chain: &CertificateChain) -> crate::Result<()> {
+    let app_cert = chain.app_cert();
+
+    let mut required_usage = match app_cert.signature_algorithm() {
+        super::SignatureAlgorithm::RsaSha256 => {
+            keyusage::DIGITAL_SIGNATURE
+                | keyusage::NON_REPUDIATION
+                | keyusage::KEY_ENCIPHERMENT
+                | keyusage::DATA_ENCIPHERMENT
+        }
+    };
+    if app_cert.is_self_signed() {
+        required_usage |= keyusage::KEY_CERT_SIGN;
+    }
+    let Some(key_usage) = app_cert.key_usage() else {
+        return Err(
+            error::InvalidCertificate::MissingAttribute(error::CertAttribute::KeyUsage).into(),
+        );
+    };
+    if !key_usage.has_all_flags(required_usage) {
+        return Err(Error::CertificateUseNotAllowed(
+            error::CertificateUseNotAllowed::KeyUsage {
+                expected: KeyUsage {
+                    flags: required_usage,
+                },
+                actual: key_usage,
+            },
+        ));
+    }
+
+    if chain.ca_certs().any(|cert| !cert.is_ca()) {
+        return Err(Error::CertificateIssuerUseNotAllowed(
+            error::CertificateUseNotAllowed::NotCA,
+        ));
+    }
+
+    for (i, cert) in chain.certs().enumerate() {
+        if let Some(constraint) = cert.path_len_constraint() {
+            let actual = (chain.len() - i - 1) as u32;
+            if actual > constraint {
+                let err = error::CertificateUseNotAllowed::PathLen { constraint, actual };
+                return Err(if i == 0 {
+                    Error::CertificateUseNotAllowed(err)
+                } else {
+                    Error::CertificateIssuerUseNotAllowed(err)
+                });
+            }
+        }
+    }
+
+    Ok(())
 }

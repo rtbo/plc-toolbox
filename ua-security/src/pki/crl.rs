@@ -9,6 +9,7 @@ use crate::Error;
 /// A parsed revocation list
 ///
 /// The "crypto" feature is necessary to actually parse and construct `RevocationList`.
+// TODO: handle delta CRLs
 #[derive(Debug, Clone)]
 pub struct RevocationList {
     raw: Vec<u8>,

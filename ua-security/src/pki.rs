@@ -32,9 +32,11 @@ pub use store::{FsStore, MemStore, Store};
 #[cfg(not(feature = "crypto"))]
 pub use crate::stubs::pki::*;
 
+mod keyusage;
 mod own;
 pub mod validation;
 
+pub use keyusage::KeyUsage;
 pub use own::{DerPrivKey, OwnCertKey};
 pub use validation::validate_remote_certificate;
 

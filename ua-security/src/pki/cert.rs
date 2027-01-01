@@ -8,6 +8,7 @@ use x509_parser::oid_registry::OID_PKCS1_SHA256WITHRSA;
 
 use super::{DistinguishedName, HostName, SignatureAlgorithm};
 use crate::crypto::{self, AsymVerify};
+use crate::pki::{KeyUsage, keyusage};
 use crate::{Error, error};
 
 impl TryFrom<&asn1_rs::Oid<'_>> for SignatureAlgorithm {
@@ -43,6 +44,9 @@ pub struct CertParts {
     issuer: DistinguishedName,
     host_names: Vec<HostNameRange>,
     spki: Range<usize>,
+    key_usage: Option<KeyUsage>,
+    is_ca: bool,
+    path_len_constraint: Option<u32>,
     tbs: Range<usize>,
     signature_algorithm: SignatureAlgorithm,
     signature: Range<usize>,
@@ -122,6 +126,49 @@ impl CertParts {
             }
         }
 
+        let key_usage = cert.key_usage()?.map(|ku| {
+            let mut key_usage = KeyUsage::default();
+            if ku.value.digital_signature() {
+                key_usage.set_flags(keyusage::DIGITAL_SIGNATURE);
+            }
+            if ku.value.non_repudiation() {
+                key_usage.set_flags(keyusage::NON_REPUDIATION);
+            }
+            if ku.value.key_encipherment() {
+                key_usage.set_flags(keyusage::KEY_ENCIPHERMENT);
+            }
+            if ku.value.data_encipherment() {
+                key_usage.set_flags(keyusage::DATA_ENCIPHERMENT);
+            }
+            if ku.value.key_cert_sign() {
+                key_usage.set_flags(keyusage::KEY_CERT_SIGN);
+            }
+            key_usage
+        });
+        let ext_key_usage = cert.extended_key_usage()?.map(|eku| {
+            let mut key_usage = KeyUsage::default();
+            if eku.value.server_auth {
+                key_usage.set_flags(keyusage::SERVER_AUTH);
+            }
+            if eku.value.client_auth {
+                key_usage.set_flags(keyusage::CLIENT_AUTH);
+            }
+            key_usage
+        });
+        let key_usage = match (key_usage, ext_key_usage) {
+            (Some(ku), Some(eku)) => Some(ku | eku),
+            (Some(ku), None) => Some(ku),
+            (None, Some(eku)) => Some(eku),
+            (None, None) => None,
+        };
+
+        let Some(bc) = cert.basic_constraints()? else {
+            return Err(error::InvalidCertificate::MissingAttribute(
+                error::CertAttribute::BasicConstraints,
+            )
+            .into());
+        };
+
         Ok((
             rem,
             Self {
@@ -132,6 +179,9 @@ impl CertParts {
                 issuer,
                 host_names,
                 spki,
+                key_usage,
+                is_ca: bc.value.ca,
+                path_len_constraint: bc.value.path_len_constraint,
                 tbs,
                 signature_algorithm,
                 signature,
@@ -199,6 +249,18 @@ pub trait CertificateParts {
 
     fn parse_public_key(&self) -> Result<crate::PublicKey, crate::Error> {
         crate::PublicKey::from_der(self.spki())
+    }
+
+    fn key_usage(&self) -> Option<KeyUsage> {
+        self.parts().key_usage
+    }
+
+    fn is_ca(&self) -> bool {
+        self.parts().is_ca
+    }
+
+    fn path_len_constraint(&self) -> Option<u32> {
+        self.parts().path_len_constraint
     }
 
     fn thumbprint(&self) -> [u8; 20] {

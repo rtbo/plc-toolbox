@@ -40,6 +40,10 @@ impl CertificateChain {
         (0..self.len()).map(|i| self.cert(i))
     }
 
+    pub fn app_cert(&self) -> CertificateRef<'_> {
+        self.cert(0)
+    }
+
     pub fn ca_certs(&self) -> impl Iterator<Item = CertificateRef<'_>> {
         (1..self.len()).map(|i| self.cert(i))
     }

@@ -6,6 +6,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::pki::KeyUsage;
+
 pub type Result<T> = core::result::Result<T, Error>;
 
 /// Represents the attributes that are mandatory in a OPC/UA certificate
@@ -15,6 +17,9 @@ pub enum CertAttribute {
     Organization,
     Uri,
     HostName,
+    KeyUsage,
+    BasicConstraints,
+    PathLength,
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -36,6 +41,21 @@ pub enum InvalidCertificate {
 
     #[error("TBS signature algorithm does not match the signature algorithm")]
     SignatureAlgorithmMismatch,
+}
+
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum CertificateUseNotAllowed {
+    #[error("missing key usage - expected: \"{expected}\", actual: \"{actual}\"")]
+    KeyUsage {
+        expected: KeyUsage,
+        actual: KeyUsage,
+    },
+
+    #[error("not a CA")]
+    NotCA,
+
+    #[error("path to root CA is too long - constraint: {constraint}, actual: {actual}")]
+    PathLen { constraint: u32, actual: u32 },
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -93,6 +113,12 @@ pub enum Error {
 
     #[error("Certificate URI is invalid")]
     CertificateUriInvalid { expected: String, actual: String },
+
+    #[error("Certificate use is not allowed - {0}")]
+    CertificateUseNotAllowed(CertificateUseNotAllowed),
+
+    #[error("Issuer certificate use is not allowed - {0}")]
+    CertificateIssuerUseNotAllowed(CertificateUseNotAllowed),
 
     #[error("Certificate revocation status unknown")]
     CertificateRevocationUnknown,
