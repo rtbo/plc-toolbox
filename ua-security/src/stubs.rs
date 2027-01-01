@@ -70,7 +70,7 @@ pub mod pki {
             match self.never() {}
         }
 
-        fn is_valid(&self) -> bool {
+        fn is_currently_valid(&self) -> bool {
             match self.never() {}
         }
 
@@ -277,7 +277,7 @@ pub mod pki {
             match self.never() {}
         }
 
-        pub fn is_trusted(&self, cert: &Certificate) -> Result<bool> {
+        pub fn is_trusted(&self, cert: CertificateRef<'_>) -> bool {
             match self.never() {}
         }
     }

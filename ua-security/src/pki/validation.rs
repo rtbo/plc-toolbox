@@ -18,6 +18,7 @@ pub struct Params<'a> {
 }
 
 #[cfg(not(feature = "crypto"))]
+#[allow(unreachable_code)]
 /// Stub certificate validation function
 pub fn validate_remote_certificate(
     remote_certificate: Vec<u8>,
