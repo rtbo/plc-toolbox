@@ -24,10 +24,13 @@ pub enum InvalidCertificate {
 
     #[error("failed to parse: {0}")]
     Parse(String),
-    
+
     #[error("string attribute not UTF-8")]
     NotUtf8,
-    
+
+    #[error("invalid IP address")]
+    InvalidIpAddress,
+
     #[error("missing certificate attribute: {0:?}")]
     MissingAttribute(CertAttribute),
 

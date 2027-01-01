@@ -1,3 +1,4 @@
+use std::net::IpAddr;
 use std::range::Range;
 
 use ua_core::ua;
@@ -6,8 +7,8 @@ use x509_parser::extensions::GeneralName;
 use x509_parser::oid_registry::OID_PKCS1_SHA256WITHRSA;
 
 use super::{DistinguishedName, HostName, SignatureAlgorithm};
-use crate::{Error, error};
 use crate::crypto::{self, AsymVerify};
+use crate::{Error, error};
 
 impl TryFrom<&asn1_rs::Oid<'_>> for SignatureAlgorithm {
     type Error = Error;
@@ -28,7 +29,7 @@ pub(super) fn asn1_time_to_ua(time: &x509_parser::time::ASN1Time) -> ua::DateTim
 
 #[derive(Debug, Clone)]
 enum HostNameRange {
-    Ip(Range<usize>),
+    Ip(IpAddr),
     Dns(Range<usize>),
 }
 
@@ -95,10 +96,20 @@ impl CertParts {
                         );
                     }
                     GeneralName::IPAddress(bytes) => {
-                        let range = der
-                            .subslice_range(bytes)
-                            .expect("dns name range should be valid");
-                        host_names.push(HostNameRange::Ip(range));
+                        let ip = match bytes.len() {
+                            4 => IpAddr::from(
+                                <[u8; 4]>::try_from(*bytes)
+                                    .map_err(|_| error::InvalidCertificate::InvalidIpAddress)?,
+                            ),
+                            16 => IpAddr::from(
+                                <[u8; 16]>::try_from(*bytes)
+                                    .map_err(|_| error::InvalidCertificate::InvalidIpAddress)?,
+                            ),
+                            _ => {
+                                return Err(error::InvalidCertificate::InvalidIpAddress.into());
+                            }
+                        };
+                        host_names.push(HostNameRange::Ip(ip));
                     }
                     GeneralName::DNSName(dns) => {
                         let range = der
@@ -173,7 +184,7 @@ pub trait CertificateParts {
 
     fn host_names(&self) -> impl Iterator<Item = HostName<'_>> {
         self.parts().host_names.iter().map(move |r| match r {
-            HostNameRange::Ip(r) => HostName::Ip(&self.as_der()[*r]),
+            HostNameRange::Ip(ip) => HostName::Ip(*ip),
             HostNameRange::Dns(r) => {
                 let dns_str = std::str::from_utf8(&self.as_der()[*r])
                     .expect("DNS name should be valid UTF-8");

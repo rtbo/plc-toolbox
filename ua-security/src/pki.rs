@@ -2,6 +2,8 @@
 //!
 //! Without the "crypto" feature, only the plain data types are real, the others are stubs.
 
+use std::{fmt, net::IpAddr};
+
 use ua_core::ua;
 
 #[cfg(feature = "crypto")]
@@ -45,13 +47,16 @@ pub enum SignatureAlgorithm {
 
 #[derive(Debug, Clone)]
 pub enum HostName<'a> {
-    Ip(&'a [u8]),
+    Ip(IpAddr),
     Dns(&'a str),
 }
 
-impl std::fmt::Display for HostName<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        todo!()
+impl fmt::Display for HostName<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ip(ip) => ip.fmt(f),
+            Self::Dns(dns) => dns.fmt(f),
+        }
     }
 }
 
