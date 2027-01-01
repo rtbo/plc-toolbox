@@ -34,9 +34,7 @@ pub enum InvalidCertificate {
     #[error("missing certificate attribute: {0:?}")]
     MissingAttribute(CertAttribute),
 
-    #[error(
-        "TBS signature algorithm does not match the signature algorithm"
-    )]
+    #[error("TBS signature algorithm does not match the signature algorithm")]
     SignatureAlgorithmMismatch,
 }
 
@@ -94,10 +92,7 @@ pub enum Error {
     },
 
     #[error("Certificate URI is invalid")]
-    CertificateUriInvalid {
-        expected: String,
-        actual: String,
-    },
+    CertificateUriInvalid { expected: String, actual: String },
 
     #[error("Certificate revocation status unknown")]
     CertificateRevocationUnknown,
@@ -152,7 +147,9 @@ mod conversions {
     impl From<nom::Err<X509Error>> for Error {
         fn from(err: nom::Err<X509Error>) -> Self {
             match err {
-                nom::Err::Incomplete(_) => Self::CertificateInvalid(super::InvalidCertificate::Incomplete),
+                nom::Err::Incomplete(_) => {
+                    Self::CertificateInvalid(super::InvalidCertificate::Incomplete)
+                }
                 nom::Err::Error(e) | nom::Err::Failure(e) => e.into(),
             }
         }

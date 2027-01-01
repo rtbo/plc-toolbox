@@ -1,7 +1,5 @@
-use crate::{
-    Error, error,
-    pki::{CertificateChain, CertificateParts, HostName},
-};
+use crate::pki::{CertificateChain, CertificateParts, HostName};
+use crate::{Error, error};
 
 #[derive(Debug)]
 pub enum RemoteAppType<'a> {

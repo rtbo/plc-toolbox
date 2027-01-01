@@ -2,7 +2,8 @@
 //!
 //! Without the "crypto" feature, only the plain data types are real, the others are stubs.
 
-use std::{fmt, net::IpAddr};
+use std::fmt;
+use std::net::IpAddr;
 
 use ua_core::ua;
 

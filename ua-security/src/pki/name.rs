@@ -87,8 +87,8 @@ impl TryFrom<&X509Name<'_>> for DistinguishedName {
                 _ => format!("{:?}", attr.attr_type()),
             };
 
-            let attr_value =
-                attribute_value_to_string(attr.attr_value()).map_err(|_| error::InvalidCertificate::NotUtf8)?;
+            let attr_value = attribute_value_to_string(attr.attr_value())
+                .map_err(|_| error::InvalidCertificate::NotUtf8)?;
 
             if !repr.is_empty() {
                 repr.push_str(", ");
