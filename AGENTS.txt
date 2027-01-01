@@ -3,6 +3,10 @@ CODE FORMATTING
     The code must be formatted with the nightly toolchain, using the rustfmt.toml config file.
     To format the whole workspace: cargo +nightly fmt
 
+CODE VERSIONING
+
+    This project uses jj to control code versioning.
+
 BUILD ON WINDOWS
 
     Build on Windows require a Visual Studio environment and LIBCLANG_PATH defined where libclang.dll can be found.
