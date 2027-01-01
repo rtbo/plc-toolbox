@@ -14,9 +14,27 @@ pub enum CertAttribute {
     CommonName,
     Organization,
     Uri,
-    SerialNumber,
-    Issuer,
-    Validity,
+    HostName,
+}
+
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum InvalidCertificate {
+    #[error("not enough bytes to parse the certificate")]
+    Incomplete,
+
+    #[error("failed to parse: {0}")]
+    Parse(String),
+    
+    #[error("string attribute not UTF-8")]
+    NotUtf8,
+    
+    #[error("missing certificate attribute: {0:?}")]
+    MissingAttribute(CertAttribute),
+
+    #[error(
+        "TBS signature algorithm does not match the signature algorithm"
+    )]
+    SignatureAlgorithmMismatch,
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -45,28 +63,47 @@ pub enum Error {
     #[error("Decryption failed")]
     DecryptionFailed,
 
-    #[error("Incomplete certificate")]
-    IncompleteCertificate,
+    #[error("Invalid certificate ({0})")]
+    CertificateInvalid(#[from] InvalidCertificate),
 
-    #[error("Incomplete certificate chain")]
-    IncompleteCertificateChain,
+    #[error("Missing certificates to build trust chain")]
+    CertificateChainIncomplete,
 
-    #[error(
-        "Signature algorithm mismatch (TBS signature algorithm does not match the signature algorithm)"
-    )]
-    SignatureAlgorithmMismatch,
-
-    #[error("Inconsistency in certificate chain (expected: \"{expected}\", actual: \"{actual}\")")]
+    #[error("Inconsistency in certificate chain - expected: \"{expected}\", actual: \"{actual}\")")]
     InconsistentCertificateChain { expected: String, actual: String },
 
-    #[error("Missing certificate attribute: {0:?}")]
-    MissingCertificateAttribute(CertAttribute),
+    #[error("Certificate policy check failed")]
+    CertificatePolicyCheckFailed,
 
-    #[error("String attribute not UTF-8")]
-    NotUtf8,
+    #[error("Untrusted certificate")]
+    CertificateUntrusted,
 
-    #[error("Failed to parse certificate: {0}")]
-    CertificateParse(String),
+    #[error("Certificate expired or not yet valid")]
+    CertificateTimeInvalid,
+
+    #[error("CA certificate expired or not yet valid")]
+    CertificateIssuerTimeInvalid,
+
+    #[error("Certificate hostname does not match the expected hostname")]
+    CertificateHostNameInvalid,
+
+    #[error("Certificate URI is invalid")]
+    CertificateUriInvalid {
+        expected: String,
+        actual: String,
+    },
+
+    #[error("Certificate revocation status unknown")]
+    CertificateRevocationUnknown,
+
+    #[error("Certificate issuer revocation status unknown")]
+    CertificateIssuerRevocationUnknown,
+
+    #[error("Certificate revoked")]
+    CertificateRevoked,
+
+    #[error("Certificate issuer revoked")]
+    CertificateIssuerRevoked,
 
     #[error("Failed to parse public key: {0}")]
     PublicKeyParse(String),
@@ -82,6 +119,9 @@ pub enum Error {
 
     #[error("I/O error: {0}")]
     Io(Arc<std::io::Error>),
+
+    #[error("Application URI mismatch")]
+    ApplicationUriMismatch,
 }
 
 impl From<std::io::Error> for Error {
@@ -99,14 +139,14 @@ mod conversions {
 
     impl From<X509Error> for Error {
         fn from(err: X509Error) -> Self {
-            Self::CertificateParse(err.to_string())
+            Self::CertificateInvalid(super::InvalidCertificate::Parse(err.to_string()))
         }
     }
 
     impl From<nom::Err<X509Error>> for Error {
         fn from(err: nom::Err<X509Error>) -> Self {
             match err {
-                nom::Err::Incomplete(_) => Self::IncompleteCertificate,
+                nom::Err::Incomplete(_) => Self::CertificateInvalid(super::InvalidCertificate::Incomplete),
                 nom::Err::Error(e) | nom::Err::Failure(e) => e.into(),
             }
         }

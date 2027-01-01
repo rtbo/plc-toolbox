@@ -5,7 +5,7 @@ use x509_parser::asn1_rs;
 use x509_parser::error::X509Error;
 use x509_parser::x509::X509Name;
 
-use crate::{CertAttribute, Error};
+use crate::{CertAttribute, Error, error};
 
 /// A distinguished name (DN) in a certificate
 ///
@@ -88,7 +88,7 @@ impl TryFrom<&X509Name<'_>> for DistinguishedName {
             };
 
             let attr_value =
-                attribute_value_to_string(attr.attr_value()).map_err(|_| Error::NotUtf8)?;
+                attribute_value_to_string(attr.attr_value()).map_err(|_| error::InvalidCertificate::NotUtf8)?;
 
             if !repr.is_empty() {
                 repr.push_str(", ");
@@ -110,7 +110,7 @@ impl TryFrom<&X509Name<'_>> for DistinguishedName {
             }
         }
 
-        let cn_range = cn_range.ok_or(Error::MissingCertificateAttribute(
+        let cn_range = cn_range.ok_or(error::InvalidCertificate::MissingAttribute(
             CertAttribute::CommonName,
         ))?;
 

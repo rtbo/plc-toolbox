@@ -6,7 +6,7 @@ use x509_parser::extensions::GeneralName;
 use x509_parser::oid_registry::OID_PKCS1_SHA256WITHRSA;
 
 use super::{DistinguishedName, HostName, SignatureAlgorithm};
-use crate::Error;
+use crate::{Error, error};
 use crate::crypto::{self, AsymVerify};
 
 impl TryFrom<&asn1_rs::Oid<'_>> for SignatureAlgorithm {
@@ -52,7 +52,7 @@ impl CertParts {
         let (rem, cert) = x509_parser::parse_x509_certificate(der)?;
 
         if cert.tbs_certificate.signature.algorithm != cert.signature_algorithm.algorithm {
-            return Err(Error::SignatureAlgorithmMismatch);
+            return Err(error::InvalidCertificate::SignatureAlgorithmMismatch.into());
         }
 
         let tbs_cert: &x509_parser::certificate::TbsCertificate = &cert;
@@ -150,7 +150,7 @@ pub trait CertificateParts {
     }
 
     /// Check if the certificate is currently valid based on its validity period.
-    fn is_valid(&self) -> bool {
+    fn is_currently_valid(&self) -> bool {
         let (not_before, not_after) = self.validity();
         let now = ua::DateTime::now();
         now >= not_before && now <= not_after

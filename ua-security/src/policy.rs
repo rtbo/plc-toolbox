@@ -10,7 +10,10 @@ use ua_core::ua;
 use self::algos::Algorithms;
 #[cfg(feature = "crypto")]
 use crate::crypto::{self, AsymSign, AsymVerify, SymSignature as _};
-use crate::{Certificate, Error, PrivateKeyRef, PublicKeyRef, Result};
+use crate::{
+    Certificate, Error, PrivateKeyRef, PublicKeyRef, Result, error,
+    pki::{self, CertificateChain, CertificateParts},
+};
 
 pub const NONE_POLICY_URI: &str = "http://opcfoundation.org/UA/SecurityPolicy#None";
 

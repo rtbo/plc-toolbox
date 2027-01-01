@@ -12,7 +12,6 @@ mod chain;
 mod crl;
 #[cfg(feature = "crypto")]
 mod name;
-mod own;
 #[cfg(feature = "crypto")]
 mod store;
 
@@ -24,12 +23,17 @@ pub use chain::CertificateChain;
 pub use crl::RevocationList;
 #[cfg(feature = "crypto")]
 pub use name::DistinguishedName;
-pub use own::{DerPrivKey, OwnCertKey};
 #[cfg(feature = "crypto")]
 pub use store::{FsStore, MemStore, Store};
 
 #[cfg(not(feature = "crypto"))]
 pub use crate::stubs::pki::*;
+
+mod own;
+pub mod validation;
+
+pub use own::{DerPrivKey, OwnCertKey};
+pub use validation::validate_remote_certificate;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignatureAlgorithm {
@@ -43,6 +47,12 @@ pub enum SignatureAlgorithm {
 pub enum HostName<'a> {
     Ip(&'a [u8]),
     Dns(&'a str),
+}
+
+impl std::fmt::Display for HostName<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        todo!()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

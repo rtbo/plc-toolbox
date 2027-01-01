@@ -20,7 +20,7 @@ fn certificate_parts(cert: &impl CertificateParts, key: PublicKeyRef<'_>) -> Res
     let _: &DistinguishedName = cert.subject();
     let _: &[u8] = cert.serial();
     let _: (ua::DateTime, ua::DateTime) = cert.validity();
-    let _: bool = cert.is_valid();
+    let _: bool = cert.is_currently_valid();
     let _: Option<&str> = cert.uri();
     let _: &DistinguishedName = cert.issuer();
     let _: bool = cert.is_self_signed();
@@ -82,7 +82,7 @@ fn store(store: &Store, cert: &Certificate, chain: &mut CertificateChain) -> Res
     let _: Option<&Certificate> = store.app_own_cert("urn:app");
     let _: Option<OwnCertKey> = store.match_cert_key(cert)?;
     store.complete_chain(chain);
-    let _: bool = store.is_trusted(cert)?;
+    let _: bool = store.is_trusted(cert.as_ref());
     match store {
         Store::Mem(store) => mem_store(store),
         Store::Fs(_) => (),

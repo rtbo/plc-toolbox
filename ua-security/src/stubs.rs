@@ -10,6 +10,7 @@
 // code following a value of type `Never` is meant to be unreachable
 #![allow(unreachable_code)]
 
+#[doc(hidden)]
 /// A type without any value
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Never {}
@@ -233,7 +234,7 @@ pub mod pki {
     }
 
     impl Store {
-        fn never(&self) -> Never {
+        pub(crate) fn never(&self) -> Never {
             match self {
                 Store::Mem(store) => store.never,
                 Store::Fs(store) => store.0,

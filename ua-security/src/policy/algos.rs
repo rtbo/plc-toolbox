@@ -2,13 +2,16 @@ mod basic256sha256;
 
 pub use basic256sha256::Basic256Sha256;
 use ua_core::encoding::binary;
+use ua_core::ua;
 
 use super::SymKeys;
 use crate::crypto::{
     self, AsymDecrypt as _, AsymEncrypt as _, AsymSign as _, AsymVerify as _, SymCipher as _,
     SymSignature as _,
 };
-use crate::{PrivateKeyRef, PublicKeyRef};
+use crate::error;
+use crate::pki::{CertificateChain, CertificateParts};
+use crate::{PrivateKeyRef, PublicKeyRef, pki};
 
 impl SymKeys {
     fn signing_key(&self) -> &[u8] {

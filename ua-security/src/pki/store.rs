@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use super::{CertificateChain, CertificateParts, RevocationList};
 use crate::crypto::der;
+use crate::pki::{CertificateRef, DistinguishedName};
 use crate::{Certificate, Error, OwnCertKey, PrivateKey, PublicKey};
 
 #[derive(Debug)]
@@ -87,14 +88,19 @@ impl Store {
         }
     }
 
-    pub fn is_trusted(&self, cert: &Certificate) -> crate::Result<bool> {
+    pub fn is_trusted(&self, cert: CertificateRef<'_>) -> bool {
         let thumbprint = cert.thumbprint();
-        for trusted_cert in self.cache().trusted_certs.iter() {
-            if trusted_cert.thumbprint() == thumbprint {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        self.cache()
+            .trusted_certs
+            .iter()
+            .any(|trusted_cert| trusted_cert.thumbprint() == thumbprint)
+    }
+
+    pub fn find_issuer_crl(&self, issuer_subject: &DistinguishedName) -> Option<&RevocationList> {
+        self.cache()
+            .issuer_crls
+            .iter()
+            .find(|crl| crl.issuer() == issuer_subject)
     }
 }
 

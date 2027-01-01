@@ -1,5 +1,5 @@
 use super::cert::{CertParts, Certificate, CertificateParts, CertificateRef};
-use crate::Error;
+use crate::{Error, error};
 
 #[derive(Debug, Clone)]
 pub struct CertificateChain {
@@ -10,7 +10,7 @@ pub struct CertificateChain {
 impl CertificateChain {
     pub fn from_der(der: Vec<u8>) -> Result<Self, Error> {
         if der.is_empty() {
-            return Err(Error::IncompleteCertificate);
+            return Err(error::InvalidCertificate::Incomplete.into());
         }
         let mut parsed_certs = Vec::new();
         let mut remain = der.as_slice();
@@ -38,6 +38,10 @@ impl CertificateChain {
 
     pub fn certs(&self) -> impl Iterator<Item = CertificateRef<'_>> {
         (0..self.len()).map(|i| self.cert(i))
+    }
+
+    pub fn ca_certs(&self) -> impl Iterator<Item = CertificateRef<'_>> {
+        (1..self.len()).map(|i| self.cert(i))
     }
 
     pub fn cert(&self, index: usize) -> CertificateRef<'_> {
@@ -110,7 +114,7 @@ impl CertificateChain {
 
     pub fn verify_signatures(&self) -> Result<(), crate::Error> {
         if !self.is_complete() {
-            return Err(Error::IncompleteCertificateChain);
+            return Err(Error::CertificateChainIncomplete);
         }
         for i in 0..self.len() {
             let cert = self.cert(i);
